@@ -1036,6 +1036,7 @@ button,input,select,textarea{font:inherit}
 .hdr-in{max-width:1180px;margin:0 auto;padding:10px 20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
 .hdr-in{padding-left:max(20px,env(safe-area-inset-left));padding-right:max(20px,env(safe-area-inset-right));}
 .mono-tile{width:40px;height:40px;border-radius:10px;background:var(--brand);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;flex:0 0 40px}
+.app-logo{width:44px;height:44px;object-fit:contain;flex:0 0 44px;border-radius:10px;background:#fff;padding:2px}
 .hdr-title{font-weight:700;color:var(--brand);font-size:16px}
 .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid transparent;background:#e2e8f0;color:var(--g3);}
 .pill.ok{background:#e6f4ec;color:var(--green);border-color:#b7dfc8}
@@ -1150,20 +1151,18 @@ body{background:#fff}
 </style>
 </head>
 <body>
-<div class="ident-strip" id="ident-strip">Controle de Equipamentos </div>
+<div class="ident-strip" id="ident-strip">Controle de Equipamentos</div>
 <div class="warn-bar" id="mem-warn" hidden>Armazenamento indisponível nesta visualização — os dados não serão salvos ao recarregar</div>
 
 <header class="app-header">
 <div class="hdr-in">
-<div class="mono-tile" aria-hidden="true">CE</div>
+<img class="app-logo" src="icons/logo.png" alt="Controle de Equipamentos" onerror="this.style.display='none';document.getElementById('logo-fb').style.display='flex'"><div class="mono-tile" id="logo-fb" aria-hidden="true" style="display:none">CE</div>
 <div>
 <div class="hdr-title">Controle de Equipamentos</div>
 <div style="font-size:12px;color:#475569">Pilar de Segurança · Terminal Portuário · Almoxarifado de EPI</div>
 </div>
-<span class="pill info" style="margin-left:6px">v6.1 · registro oficial</span>
 <div class="hdr-actions">
 <span id="op-chip" class="pill">Operador: não identificado</span>
-<button class="btn-x" id="btn-diag" type="button">Diagnóstico</button>
 <button class="btn-x" id="btn-logout" type="button">Sair</button>
 </div>
 </div>
@@ -1183,10 +1182,10 @@ body{background:#fff}
 <section class="view" id="v-conformidade" role="tabpanel" aria-label="Conformidade"></section>
 <section class="view" id="v-dados" role="tabpanel" aria-label="Dados"></section>
 <section class="view" id="v-roteiro" role="tabpanel" aria-label="Roteiro"></section>
-<section class="view" id="v-diag" role="tabpanel" aria-label="Diagnóstico"></section>
+<section class="view" id="v-diag" role="tabpanel" aria-label="Diagnóstico" hidden></section>
 </main>
 
-<footer class="footer">Pilar de Segurança · Terminal Portuário · Almoxarifado de EPI · v6.1</footer>
+<footer class="footer">Pilar de Segurança · Terminal Portuário · Almoxarifado de EPI</footer>
 
 <dialog class="dlg" id="dlg-audit"><div class="in">
 <h3 id="audit-title" style="margin:0 0 6px;color:var(--brand)">Registro de auditoria</h3>
@@ -2315,7 +2314,7 @@ h += '<div class="grid" style="margin-top:10px">' + kpi2("Pendentes na fila", St
 h += '<p class="legal" style="margin-top:8px">Se ficar sem sinal, o registro continua no aparelho e vai na próxima sincronização. Nunca perca um registro por falta de rede.</p></div>';
 h += '<div class="card"><h3>Integridade do registro</h3><p class="sub">Confere contagens e campos obrigatórios.</p><button class="btn-x" type="button" data-action="integridade">Verificar integridade</button><div id="integ-out" style="margin-top:10px"></div></div>';
 h += '<div class="card"><h3>Fechamento de turno</h3><p class="sub">Exporta o backup e os CSVs e registra auditoria.</p><button class="btn-x green" type="button" data-action="fechamento">Executar fechamento</button></div>';
-h += '<div class="card"><h3>Versão do app</h3><p class="sub">Controle de Equipamentos · v6.1 · build 02/12/2026 · esquema 7</p></div>';
+h += '<div class="card"><h3>Versão do app</h3><p class="sub">Controle de Equipamentos · esquema 7</p></div>';
 h += '<div class="card"><h3>Sobre a senha</h3><p class="legal">A senha roda no navegador e é visível no código-fonte. Funciona como barreira de procedimento e rastro de autoria, não como segurança criptográfica. No Power Apps isso vira papel de segurança com Entra ID e auditoria nativa do Dataverse.</p></div>';
 h += '<div class="card"><h3>Simulação de Power Apps</h3><p class="sub">Equivalências previstas para a migração.</p><div style="overflow-x:auto"><table class="tb"><thead><tr><th>Neste app</th><th>No Power Apps</th></tr></thead><tbody><tr><td>Lista pesquisável</td><td>ComboBox com SearchFields</td></tr><tr><td>Controle segmentado</td><td>Radio e Segmented</td></tr><tr><td>Seleção de pessoa</td><td>Lookup em vez de digitação</td></tr><tr><td>QR</td><td>Scanner de código de barras</td></tr><tr><td>Fotos</td><td>Coluna de arquivo</td></tr><tr><td>Coleções locais</td><td>Coleção local nesta fase; Dataverse na migração</td></tr></tbody></table></div></div>';
 h += '<div class="card"><h3>Ações destrutivas</h3><p class="sub">Exigem senha e confirmação dupla.</p><div class="row"><button class="btn-x" type="button" data-action="restaurar-base">Restaurar base vazia</button><button class="btn-x danger" type="button" data-action="limpar-tudo">Limpar tudo</button></div></div>';
@@ -2736,6 +2735,19 @@ if (val && !/^https?:\/\//.test(val)) { toast("Endereço inválido.", "error"); 
 S.meta.sheetsUrl = val; saveState(); toast("Endereço salvo.", "success"); renderTab("dados"); break;
 }
 case "sync-agora": sincronizarSheets(function () { renderTab("dados"); }); break;
+case "imp-ok":
+/* Aplica o backup/CSV pendente depois de pedir e-mail e senha. */
+askAudit("Aplicar importação", "A importação substitui os dados atuais. Ação registrada na auditoria.", true, function () {
+var dlg = document.getElementById("dlg-import");
+if (dlg && dlg.open) dlg.close();
+applyPendingImport();
+});
+break;
+case "imp-cancel":
+pendingImport = null;
+var dlgc = document.getElementById("dlg-import");
+if (dlgc && dlgc.open) dlgc.close();
+break;
 case "integridade": integridadeRun(); break;
 case "fechamento": askAudit("Fechamento de turno", "Exporta backup e planilhas e registra auditoria.", true, function () { fechamentoTurno(); }); break;
 case "restaurar-base": askAudit("Restaurar base vazia", "Apaga os dados atuais e restaura a base de domínio. Ação destrutiva.", true, function () { S = emptyState(); S.tipos = seedTipos(); S.listasApoio = seedListas(); audit("restauração de base", "sistema", "", "Base vazia restaurada", null, null); }); break;
@@ -3033,10 +3045,10 @@ var dl = document.getElementById("dlg-lib"); if (dl) dl.addEventListener("cancel
 }
 function stepIdent() {
 var ident = document.getElementById("ident-strip");
-if (ident) ident.textContent = "Controle de Equipamentos · v6.1 · build 02/12/2026 · esquema 7";
+if (ident) ident.textContent = "Controle de Equipamentos";
 }
 function stepOpeningNotice() {
-if (!window.__noticed) { window.__noticed = true; toast("Versão 6.0 carregada", "success"); }
+if (!window.__noticed) { window.__noticed = true; toast("Aplicativo pronto", "success"); }
 }
 
 document.addEventListener("DOMContentLoaded", function () {
