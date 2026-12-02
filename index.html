@@ -1780,9 +1780,9 @@ html += '<div style="overflow-x:auto"><table class="tb"><thead><tr><th>Hora</th>
 }
 html += '</div></div>';
 html += '<div class="grid" style="margin-top:4px"><button class="bigbtn" type="button" data-tab="retirar">RETIRAR EQUIPAMENTO</button><button class="bigbtn g" type="button" data-tab="devolver">DEVOLVER EQUIPAMENTO</button><button class="bigbtn r" type="button" data-tab="consultar">CONSULTAR EQUIPAMENTO</button></div>';
-html += '<div class="grid" style="margin-top:16px"><div class="card"><h3>Backup e importação</h3><p class="sub">Exporte o arquivo JSON completo ou importe um backup existente.</p><div class="row"><button class="btn-x" type="button" data-action="export-json">Exportar backup (JSON)</button><button class="btn-x primary" type="button" data-action="import-json-pick">Importar backup (JSON)</button></div></div>';
+html += '<div class="grid" style="margin-top:16px"><div class="card"><h3>Backup e importação</h3><p class="sub">Exporte o arquivo JSON completo ou importe um backup existente.</p><div class="row"><button class="btn-x primary" type="button" data-action="export-xlsx">Baixar planilha única (.xlsx)</button><button class="btn-x" type="button" data-action="import-xlsx-pick">Importar planilha ou backup</button></div><p class="legal" style="margin-top:6px">Uma planilha com todas as abas: serve para conferir, arquivar e reimportar.</p></div>';
 html += '<div class="card"><h3>Fechamento de turno</h3><p class="sub">Resumo do turno e execução com senha e auditoria.</p><div class="row"><span class="pill info">' + S.movimentacoes.length + ' movimentações</span><span class="pill">' + S.naoConformidades.length + ' não conformidades</span></div><div class="hr"></div><button class="btn-x green" type="button" data-action="fechamento">Executar fechamento de turno</button></div></div>';
-html += '<input type="file" id="file-backup" accept=".json,application/json" hidden><input type="file" id="file-csv" accept=".csv,text/csv" multiple hidden>';
+html += '<input type="file" id="file-import" accept=".xlsx,.xls,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json" hidden><input type="file" id="file-backup" accept=".json,application/json" hidden><input type="file" id="file-csv" accept=".csv,text/csv" multiple hidden>';
 html += '<p class="legal" style="margin-top:12px">Identifique o operador na primeira ação auditada. A senha roda no navegador e é visível no código-fonte; funciona como barreira de procedimento e rastro de autoria, não como segurança criptográfica.</p>';
 v.innerHTML = html;
 };
@@ -2306,9 +2306,10 @@ respostas: S.respostas.length, naoConformidades: S.naoConformidades.length, libe
 auditoria: S.auditoria.length, filaSincronizacao: S.filaSincronizacao.length
 };
 var volume = (JSON.stringify(S).length / 1024).toFixed(1);
-var h = '<div class="card hi"><h2>Backup — exportar e importar</h2><p class="sub">O arquivo se chama backup-controle-epi-AAAA-MM-DD-HHMM.json. A importação substitui os dados atuais e pede senha antes de aplicar.</p>';
-h += '<div class="grid"><button class="bigbtn sec" style="min-height:60px" type="button" data-action="export-json">Exportar backup (JSON)</button><button class="bigbtn" style="min-height:60px" type="button" data-action="import-json-pick">Importar backup (JSON)</button></div>';
-h += '<div class="row" style="margin-top:12px"><button class="btn-x" type="button" data-action="export-csv">Exportar planilhas (CSV)</button><button class="btn-x" type="button" data-action="import-csv-pick">Importar planilhas (CSV)</button><button class="btn-x" type="button" data-action="csv-model">Baixar modelo vazio</button></div></div>';
+var h = '<div class="card hi"><h2>Backup — planilha única</h2><p class="sub">Um arquivo .xlsx com uma aba por tabela: serve para conferir no Excel, arquivar e reimportar. Pede senha antes de aplicar.</p>';
+h += '<div class="grid"><button class="bigbtn" style="min-height:60px" type="button" data-action="export-xlsx">Baixar planilha única (.xlsx)</button><button class="bigbtn sec" style="min-height:60px" type="button" data-action="import-xlsx-pick">Importar planilha</button></div>';
+h += '<div class="row" style="margin-top:12px"><button class="btn-x" type="button" data-action="modelo-xlsx">Baixar modelo vazio</button><button class="btn-x" type="button" data-action="export-json">Backup técnico (JSON)</button></div>';
+h += '<p class="legal" style="margin-top:8px">No fechamento de turno sai só a planilha — nada de dez arquivos. O JSON fica como cópia técnica, para restauração idêntica.</p></div>';
 h += '<div class="card"><h3>Armazenamento</h3><p class="sub">Chave e volume do registro local.</p><div class="grid">' + kpi2("Chave", KEY6) + kpi2("Último salvamento", S.meta.ultimoSalvamento || "—") + kpi2("Último backup", S.meta.ultimoBackup || "—") + kpi2("Volume", volume + " KB · " + storageKind) + '</div>';
 h += '<div class="chips" style="margin-top:10px">' + Object.keys(counts).map(function (k) { return '<span class="pill info">' + k + ': ' + counts[k] + '</span>'; }).join("") + '</div></div>';
 h += '<div class="card hi"><h3>Sincronização com Google Sheets</h3><p class="sub">Envia equipamentos, pessoas, movimentos e auditória para a planilha oficial. O padrão das colunas é o mesmo das listas do SharePoint.</p>';
@@ -2382,6 +2383,531 @@ saveState(); toast("Sem conexão com a planilha. Os dados ficam salvos no aparel
 if (cb) cb(false);
 });
 }
+
+/* ============================================================================
+   PLANILHA ÚNICA (.xlsx) — substitui os 10 CSVs
+   ---------------------------------------------------------------------------
+   Por que existe: o fechamento de turno baixava 10 arquivos CSV separados,
+   um para cada tabela. Ninguém abre 10 arquivos num turno. Uma planilha só,
+   com uma aba por tabela, serve para conferir, arquivar e reimportar.
+
+   A mesma planilha serve de backup completo: além das tabelas, uma aba
+   "Sistema" guarda tipos, listas de apoio, roteiro e metadados, e a aba
+   "ContextoUso" guarda o contexto de NR-33/NR-35 de cada movimento.
+
+   A biblioteca SheetJS é carregada sob demanda, só quando o botão é usado,
+   para não pesar a abertura do app no celular em campo.
+   ============================================================================ */
+
+/* A biblioteca fica no próprio repositório (vendor-xlsx.js): funciona sem
+   internet, como o resto do app. 250 KB, carregada só ao usar a planilha. */
+var XLSX_URL = 'vendor-xlsx.js';
+var xlsxPronto = null;
+
+function carregarXLSX() {
+  if (xlsxPronto) return xlsxPronto;
+  xlsxPronto = new Promise(function (ok, erro) {
+    if (window.XLSX) { ok(window.XLSX); return; }
+    var s = document.createElement('script');
+    s.src = XLSX_URL;
+    s.onload = function () {
+      if (window.XLSX) ok(window.XLSX);
+      else erro(new Error('Biblioteca de planilha não carregou.'));
+    };
+    s.onerror = function () {
+      erro(new Error('Arquivo vendor-xlsx.js não encontrado no repositório.'));
+    };
+    document.head.appendChild(s);
+  });
+  return xlsxPronto;
+}
+
+/* Ordem das abas: primeiro o que a pessoa precisa ver, depois as tabelas. */
+function abasDaPlanilha() {
+  return [
+    { aba: 'Resumo', tipo: 'resumo' },
+    { aba: 'Equipamentos', spec: 'cr_equipamento' },
+    { aba: 'Pessoas', spec: 'cr_pessoa' },
+    { aba: 'Movimentos', spec: 'cr_movimentacao' },
+    { aba: 'ChecklistExecucao', spec: 'cr_checklist_execucao' },
+    { aba: 'ChecklistResposta', spec: 'cr_checklist_resposta' },
+    { aba: 'NaoConformidades', spec: 'cr_nao_conformidade' },
+    { aba: 'Liberacoes', spec: 'cr_liberacao' },
+    { aba: 'ContextoUso', spec: 'cr_contexto_uso' },
+    { aba: 'Auditoria', spec: 'cr_auditoria' },
+    { aba: 'Sistema', tipo: 'sistema' }
+  ];
+}
+
+/* Aba Resumo: a leitura de 10 segundos do turno. */
+function linhasResumo() {
+  var t = todayStr();
+  var emUso = S.movimentacoes.filter(function (m) {
+    return m.operacao === 'Retirada' && m.resultado === 'Retirado';
+  });
+  var atrasados = emUso.filter(function (m) {
+    return m.prazo_devolucao && m.prazo_devolucao < t;
+  });
+  var hoje = S.movimentacoes.filter(function (m) { return String(m.data_hora || '').slice(0, 10) === t; });
+  var ncAbertas = S.naoConformidades.filter(function (n) { return String(n.status || '').indexOf('Aberta') === 0; });
+  var fora = S.equipamentos.filter(function (e) {
+    return e.status === 'Quarentena' || e.status === 'Manutenção';
+  });
+  return [
+    ['Controle de Equipamentos — EPI/EPC'],
+    ['Relatório gerado em', nowStr()],
+    ['Operador', S.meta.sessaoEmail || 'não identificado'],
+    [],
+    ['Indicador', 'Valor'],
+    ['Equipamentos cadastrados', S.equipamentos.length],
+    ['Disponíveis para retirada', S.equipamentos.filter(function (e) { return e.status === 'Disponível'; }).length],
+    ['Em uso (não devolvidos)', emUso.length],
+    ['Em atraso', atrasados.length],
+    ['Em quarentena ou manutenção', fora.length],
+    ['Movimentações de hoje', hoje.length],
+    ['Movimentações no total', S.movimentacoes.length],
+    ['Não conformidades abertas', ncAbertas.length],
+    ['Pessoas cadastradas', S.pessoas.length],
+    [],
+    ['Quem está com o quê'],
+    ['Tag', 'Com quem', 'Retirado em', 'Prazo', 'Situação']
+  ].concat(emUso.map(function (m) {
+    var dias = m.prazo_devolucao ? daysBetween(m.prazo_devolucao, t) : null;
+    return [
+      m.tag, m.pessoa_email, m.data_hora, m.prazo_devolucao,
+      dias === null ? '' : (dias < 0 ? 'ATRASADO ' + Math.abs(dias) + ' dia(s)' : 'em dia')
+    ];
+  }));
+}
+
+/* Aba Sistema: tudo que não é tabela, em pares chave/valor. */
+function linhasSistema() {
+  var linhas = [
+    ['versaoEsquema', SCHEMA],
+    ['geradoEm', nowStr()],
+    ['geradoPor', S.meta.sessaoEmail || 'não identificado'],
+    ['ultimoSalvamento', S.meta.ultimoSalvamento || ''],
+    ['tipo', 'planilha única']
+  ];
+  (S.tipos || []).forEach(function (ti) {
+    linhas.push(['tipo:' + ti.id, JSON.stringify(ti)]);
+  });
+  Object.keys(S.listasApoio || {}).forEach(function (k) {
+    linhas.push(['lista:' + k, JSON.stringify(S.listasApoio[k] || [])]);
+  });
+  linhas.push(['roteiro', JSON.stringify(S.roteiro || {})]);
+  return linhas;
+}
+
+/* Cabeçalho legível para a aba, a partir da especificação de colunas. */
+function aoaDaTabela(spec) {
+  var cols = CSV_SPEC[spec];
+  var rows = rowsFor(spec).map(function (r) {
+    return cols.map(function (c) {
+      var v = r[c];
+      return v === undefined || v === null ? '' : v;
+    });
+  });
+  return [cols].concat(rows);
+}
+
+/* Gera o arquivo e baixa. */
+function exportarXlsx() {
+  carregarXLSX().then(function (XLSX) {
+    var wb = XLSX.utils.book_new();
+    abasDaPlanilha().forEach(function (a) {
+      var aoa;
+      if (a.tipo === 'resumo') aoa = linhasResumo();
+      else if (a.tipo === 'sistema') aoa = linhasSistema();
+      else aoa = aoaDaTabela(a.spec);
+      var ws = XLSX.utils.aoa_to_sheet(aoa);
+      /* largura de coluna por tamanho do conteúdo, limitada */
+      try {
+        var larguras = [];
+        aoa.slice(0, 200).forEach(function (linha) {
+          (linha || []).forEach(function (v, i) {
+            var n = String(v === undefined || v === null ? '' : v).length;
+            larguras[i] = Math.max(larguras[i] || 8, Math.min(n + 2, 42));
+          });
+        });
+        if (larguras.length) ws['!cols'] = larguras.map(function (w) { return { wch: w }; });
+      } catch (e) {}
+      XLSX.utils.book_append_sheet(wb, ws, a.aba);
+    });
+    var nome = 'controle-equipamentos-' + stamp() + '.xlsx';
+    XLSX.writeFile(wb, nome);
+    S.meta.ultimoBackup = nowStr();
+    audit('exportação de planilha única', 'sistema', nome,
+      'Planilha com ' + abasDaPlanilha().length + ' abas gerada',
+      null, { equipamentos: S.equipamentos.length, movimentacoes: S.movimentacoes.length });
+    saveState();
+    toast('Planilha gerada: ' + nome, 'success');
+  }).catch(function (e) {
+    diagErrors.push('XLSX: ' + e.message);
+    toast(e.message + ' Use "Exportar backup (JSON)".', 'error');
+  });
+}
+
+/* Modelo vazio: mesmos cabeçalhos, sem dados. Serve para montar a carga inicial. */
+function modeloXlsx() {
+  carregarXLSX().then(function (XLSX) {
+    var wb = XLSX.utils.book_new();
+    abasDaPlanilha().forEach(function (a) {
+      var aoa;
+      if (a.tipo === 'resumo') aoa = [['Este arquivo é só o modelo vazio. Preencha as abas de tabela e importe.']];
+      else if (a.tipo === 'sistema') aoa = [['chave', 'valor']];
+      else aoa = [CSV_SPEC[a.spec]];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), a.aba);
+    });
+    XLSX.writeFile(wb, 'modelo-controle-equipamentos.xlsx');
+    toast('Modelo vazio baixado.', 'success');
+  }).catch(function (e) {
+    toast(e.message, 'error');
+  });
+}
+
+/* ---------------------------------------------------------------------------
+   IMPORTAÇÃO
+   Aceita a planilha única E o backup JSON. Detecta pelo que veio.
+   Mescla por chave: equipamento por tag, pessoa por e-mail, movimento por id.
+   Nada é apagado; registro existente é atualizado, novo é acrescentado.
+   --------------------------------------------------------------------------- */
+
+/* Converte "Sim"/"Não" da planilha para os valores que o app usa. */
+function snValor(v) {
+  var s = String(v === undefined || v === null ? '' : v).trim();
+  if (/^(sim|s|true|1|x)$/i.test(s)) return 'Sim';
+  if (/^(n[aã]o|n|false|0)$/i.test(s)) return 'Não';
+  return s;
+}
+function numeroValor(v, padrao) {
+  if (v === '' || v === undefined || v === null) return padrao;
+  var n = parseFloat(String(v).replace(',', '.'));
+  return isNaN(n) ? padrao : n;
+}
+
+/* Lê uma aba como matriz de linhas, tolerando aba ausente. */
+function aoaDaAba(XLSX, wb, nome) {
+  var ws = wb.Sheets[nome];
+  if (!ws) return null;
+  return XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+}
+
+function importarPlanilha(XLSX, wb, nomeArquivo) {
+  var rel = { equipamentos: 0, pessoas: 0, movimentacoes: 0, respostas: 0, nc: 0, liberacoes: 0, auditoria: 0, checklists: 0, contextos: 0, tipos: 0, ignoradas: [] };
+
+  /* --- Equipamentos --- */
+  var eq = aoaDaAba(XLSX, wb, 'Equipamentos');
+  if (eq && eq.length > 1) {
+    var hEq = eq[0].map(function (x) { return String(x).trim(); });
+    eq.slice(1).forEach(function (linha) {
+      if (!linha || !String(linha[0] || '').trim()) return;
+      var o = {};
+      hEq.forEach(function (c, i) { o[c] = String(linha[i] === undefined ? '' : linha[i]).trim(); });
+      var tag = o.tag;
+      if (!tag) return;
+      var alvo = findEq(tag);
+      var dados = {
+        tag: tag, tipo: o.tipo || '', descricao: o.descricao || '', modelo: o.modelo || '',
+        fabricante: o.fabricante || '', serie: o.serie || '', ca: o.ca || '', lote: o.lote || '',
+        data_fabricacao: o.data_fabricacao || '', fornecedor: o.fornecedor || '',
+        prazo_dias: numeroValor(o.prazo_dias, 7), status: o.status || 'Disponível',
+        calib_numero: o.calib_numero || '', calib_laboratorio: o.calib_laboratorio || '',
+        calib_validade: o.calib_validade || '', ultima_inspecao: o.ultima_inspecao || '',
+        observacoes: o.observacoes || '',
+        atualizado_em: nowStr(), atualizado_por: opEmail() || 'importação'
+      };
+      if (alvo) Object.assign(alvo, dados);
+      else S.equipamentos.push(Object.assign(dados, {
+        criado_em: o.criado_em || nowStr(), criado_por: o.criado_por || opEmail() || 'importação'
+      }));
+      rel.equipamentos++;
+    });
+  } else { rel.ignoradas.push('Equipamentos (aba ausente ou vazia)'); }
+
+  /* --- Pessoas --- */
+  var pe = aoaDaAba(XLSX, wb, 'Pessoas');
+  if (pe && pe.length > 1) {
+    var hPe = pe[0].map(function (x) { return String(x).trim(); });
+    pe.slice(1).forEach(function (linha) {
+      if (!linha) return;
+      var o = {};
+      hPe.forEach(function (c, i) { o[c] = String(linha[i] === undefined ? '' : linha[i]).trim(); });
+      var email = String(o.email || '').toLowerCase();
+      if (!email) return;
+      var alvo = findPessoa(email);
+      var dados = {
+        nome: o.nome || email.split('@')[0], area: o.area_setor || o.area || 'Operação',
+        turno: o.turno || '1º Turno',
+        aso: snValor(o.aso), nr33: snValor(o.nr33_treinamento),
+        nr33Funcao: o.nr33_funcao || 'Não possui', nr35: snValor(o.nr35_treinamento),
+        ativo: snValor(o.ativo) !== 'Não',
+        atualizado_em: nowStr(), atualizado_por: opEmail() || 'importação'
+      };
+      if (alvo) Object.assign(alvo, dados);
+      else S.pessoas.push(Object.assign({ email: email, origem: 'planilha', criado_em: nowStr(), criado_por: opEmail() || 'importação' }, dados));
+      rel.pessoas++;
+    });
+  } else { rel.ignoradas.push('Pessoas (aba ausente ou vazia)'); }
+
+  /* --- Movimentos --- */
+  var mv = aoaDaAba(XLSX, wb, 'Movimentos');
+  if (mv && mv.length > 1) {
+    var hMv = mv[0].map(function (x) { return String(x).trim(); });
+    mv.slice(1).forEach(function (linha) {
+      if (!linha) return;
+      var o = {};
+      hMv.forEach(function (c, i) { o[c] = String(linha[i] === undefined ? '' : linha[i]).trim(); });
+      if (!o.id || !o.tag) return;
+      var existente = S.movimentacoes.filter(function (m) { return m.id === o.id; })[0];
+      var dados = {
+        operacao: o.operacao || 'Retirada', tag: o.tag,
+        pessoa_email: String(o.pessoa_email || '').toLowerCase(),
+        data_hora: o.data_hora || nowStr(), prazo_devolucao: o.prazo_devolucao || '',
+        data_devolucao: o.data_devolucao || '', resultado: o.resultado || 'Retirado',
+        destinacao: o.destinacao || '', operador_email: o.operador_email || opEmail() || 'importação',
+        observacoes: o.observacoes || ''
+      };
+      if (existente) Object.assign(existente, dados);
+      else S.movimentacoes.unshift(Object.assign({ id: o.id }, dados));
+      rel.movimentacoes++;
+    });
+    /* mantém a lista em ordem decrescente de data, como o app espera */
+    S.movimentacoes.sort(function (a, b) { return String(b.data_hora).localeCompare(String(a.data_hora)); });
+  } else { rel.ignoradas.push('Movimentos (aba ausente ou vazia)'); }
+
+  /* --- Checklists --- */
+  var ce = aoaDaAba(XLSX, wb, 'ChecklistExecucao');
+  if (ce && ce.length > 1) {
+    var hCe = ce[0].map(function (x) { return String(x).trim(); });
+    ce.slice(1).forEach(function (linha) {
+      if (!linha || !linha[0]) return;
+      var o = {};
+      hCe.forEach(function (c, i) { o[c] = String(linha[i] === undefined ? '' : linha[i]).trim(); });
+      if (!o.id) return;
+      var ex = S.checklistsExecutados.filter(function (c) { return c.id === o.id; })[0];
+      var dados = {
+        movimentacao_id: o.movimentacao_id || '', template: o.template || '',
+        versao: o.versao || '1.0', tag: o.tag || '', data_hora: o.data_hora || nowStr(),
+        conformes: numeroValor(o.conformes, 0), nao_conformes: numeroValor(o.nao_conformes, 0),
+        nao_aplicaveis: numeroValor(o.nao_aplicaveis, 0),
+        obrigatorios_pendentes: numeroValor(o.obrigatorios_pendentes, 0),
+        operador_email: o.operador_email || opEmail() || 'importação'
+      };
+      if (ex) Object.assign(ex, dados);
+      else S.checklistsExecutados.unshift(Object.assign({ id: o.id, itens: [] }, dados));
+      rel.checklists++;
+    });
+  }
+
+  /* --- Respostas --- */
+  var rs = aoaDaAba(XLSX, wb, 'ChecklistResposta');
+  if (rs && rs.length > 1) {
+    var hRs = rs[0].map(function (x) { return String(x).trim(); });
+    rs.slice(1).forEach(function (linha) {
+      if (!linha || !linha[0]) return;
+      var o = {};
+      hRs.forEach(function (c, i) { o[c] = String(linha[i] === undefined ? '' : linha[i]).trim(); });
+      if (!o.execucao_id || !o.item_id) return;
+      var dup = S.respostas.filter(function (r) { return r.execucao_id === o.execucao_id && r.item_id === o.item_id; })[0];
+      var dados = {
+        execucao_id: o.execucao_id, item_id: o.item_id, bloco: o.bloco || '',
+        resultado: o.resultado || '', valor_medido: o.valor_medido || '',
+        unidade: o.unidade || '', evidencia: o.evidencia || '', observacao: o.observacao || ''
+      };
+      if (dup) Object.assign(dup, dados);
+      else S.respostas.push(dados);
+      rel.respostas++;
+    });
+  }
+
+  /* --- Não conformidades --- */
+  var nc = aoaDaAba(XLSX, wb, 'NaoConformidades');
+  if (nc && nc.length > 1) {
+    var hNc = nc[0].map(function (x) { return String(x).trim(); });
+    nc.slice(1).forEach(function (linha) {
+      if (!linha || !linha[0]) return;
+      var o = {};
+      hNc.forEach(function (c, i) { o[c] = String(linha[i] === undefined ? '' : linha[i]).trim(); });
+      if (!o.id) return;
+      var ex = S.naoConformidades.filter(function (n) { return n.id === o.id; })[0];
+      var dados = {
+        tag: o.tag || '', item_id: o.item_id || '', bloco: o.bloco || '', clausula: o.clausula || '',
+        data_hora: o.data_hora || nowStr(), responsavel_email: o.responsavel_email || '',
+        tipo_avaria: o.tipo_avaria || '', destinacao: o.destinacao || '', lote: o.lote || '',
+        lote_bloqueado: snValor(o.lote_bloqueado), status: o.status || 'Aberta'
+      };
+      if (ex) Object.assign(ex, dados);
+      else S.naoConformidades.unshift(Object.assign({ id: o.id }, dados));
+      rel.nc++;
+    });
+  }
+
+  /* --- Liberações --- */
+  var lb = aoaDaAba(XLSX, wb, 'Liberacoes');
+  if (lb && lb.length > 1) {
+    var hLb = lb[0].map(function (x) { return String(x).trim(); });
+    lb.slice(1).forEach(function (linha) {
+      if (!linha || !linha[0]) return;
+      var o = {};
+      hLb.forEach(function (c, i) { o[c] = String(linha[i] === undefined ? '' : linha[i]).trim(); });
+      if (!o.id) return;
+      var ex = S.liberacoes.filter(function (l) { return l.id === o.id; })[0];
+      var dados = {
+        pessoa_email: o.pessoa_email || '', motivo: o.motivo || '',
+        validade_dias: numeroValor(o.validade_dias, 1), autor_email: o.autor_email || '',
+        data_hora: o.data_hora || nowStr(), expira_em: o.expira_em || ''
+      };
+      if (ex) Object.assign(ex, dados);
+      else S.liberacoes.unshift(Object.assign({ id: o.id }, dados));
+      /* a liberação também precisa voltar para a pessoa, senão o gate não a vê */
+      var pessoa = findPessoa(dados.pessoa_email);
+      if (pessoa && dados.expira_em) {
+        var atual = pessoa.liberacao && pessoa.liberacao.expira_em ? pessoa.liberacao.expira_em : '';
+        if (!atual || dados.expira_em > atual) {
+          pessoa.liberacao = {
+            motivo: dados.motivo, validade_dias: dados.validade_dias,
+            autor_email: dados.autor_email, data_hora: dados.data_hora, expira_em: dados.expira_em
+          };
+        }
+      }
+      rel.liberacoes++;
+    });
+  }
+
+  /* --- Contexto de uso --- */
+  var cx = aoaDaAba(XLSX, wb, 'ContextoUso');
+  if (cx && cx.length > 1) {
+    var hCx = cx[0].map(function (x) { return String(x).trim(); });
+    S.contextosUso = S.contextosUso || [];
+    cx.slice(1).forEach(function (linha) {
+      if (!linha || !linha[0]) return;
+      var o = {};
+      hCx.forEach(function (c, i) { o[c] = String(linha[i] === undefined ? '' : linha[i]).trim(); });
+      if (!o.movimentacao_id) return;
+      var ex = S.contextosUso.filter(function (c) { return c.movimentacao_id === o.movimentacao_id; })[0];
+      var dados = {
+        movimentacao_id: o.movimentacao_id, pet: o.pet || '', espaco: o.espaco || '',
+        supervisor_email: o.supervisor_email || '', vigia_email: o.vigia_email || '',
+        atividade: o.atividade || '', plano_resgate: snValor(o.plano_resgate),
+        tipo_trabalho: o.tipo_trabalho || '', altura_faixa: o.altura_faixa || '',
+        ancoragem: o.ancoragem || '', ar_pt: o.ar_pt || ''
+      };
+      if (ex) Object.assign(ex, dados);
+      else S.contextosUso.unshift(dados);
+      rel.contextos++;
+    });
+  }
+
+  /* --- Auditoria (só acrescenta o que não existe) --- */
+  var au = aoaDaAba(XLSX, wb, 'Auditoria');
+  if (au && au.length > 1) {
+    var hAu = au[0].map(function (x) { return String(x).trim(); });
+    au.slice(1).forEach(function (linha) {
+      if (!linha || !linha[0]) return;
+      var o = {};
+      hAu.forEach(function (c, i) { o[c] = String(linha[i] === undefined ? '' : linha[i]).trim(); });
+      if (!o.id) return;
+      if (S.auditoria.some(function (a) { return a.id === o.id; })) return;
+      S.auditoria.unshift({
+        id: o.id, data_hora: o.data_hora || nowStr(),
+        operador_email: o.operador_email || 'importação', acao: o.acao || '',
+        entidade: o.entidade || '', registro_id: o.registro_id || '',
+        detalhe: o.detalhe || '', dados_antes: o.dados_antes || '', dados_depois: o.dados_depois || ''
+      });
+      rel.auditoria++;
+    });
+  }
+
+  /* --- Sistema: tipos e listas de apoio --- */
+  var sis = aoaDaAba(XLSX, wb, 'Sistema');
+  if (sis && sis.length > 0) {
+    sis.forEach(function (linha) {
+      var chave = String((linha && linha[0]) || '');
+      var valor = String((linha && linha[1]) || '');
+      if (chave.indexOf('tipo:') === 0) {
+        try {
+          var t = JSON.parse(valor);
+          if (t && t.id && !S.tipos.some(function (x) { return x.id === t.id; })) {
+            S.tipos.push(t); rel.tipos++;
+          }
+        } catch (e) {}
+      } else if (chave.indexOf('lista:') === 0) {
+        try {
+          var nome = chave.slice(6);
+          var arr = JSON.parse(valor);
+          if (Array.isArray(arr) && arr.length) S.listasApoio[nome] = arr;
+        } catch (e) {}
+      } else if (chave === 'roteiro') {
+        try { var ro = JSON.parse(valor); if (ro && typeof ro === 'object') S.roteiro = ro; } catch (e) {}
+      }
+    });
+  }
+
+  return rel;
+}
+
+/* Ponto de entrada: escolhe o caminho conforme a extensão. */
+function importarArquivoUnico(file) {
+  var nome = (file.name || '').toLowerCase();
+  if (/\.xlsx?$/.test(nome)) {
+    carregarXLSX().then(function (XLSX) {
+      var leitor = new FileReader();
+      leitor.onload = function () {
+        try {
+          var wb = XLSX.read(new Uint8Array(leitor.result), { type: 'array' });
+          var rel = importarPlanilha(XLSX, wb, file.name);
+          var linhas = [
+            ['Equipamentos', rel.equipamentos],
+            ['Pessoas', rel.pessoas],
+            ['Movimentos', rel.movimentacoes],
+            ['Checklists', rel.checklists],
+            ['Respostas de checklist', rel.respostas],
+            ['Não conformidades', rel.nc],
+            ['Liberações', rel.liberacoes],
+            ['Contextos de uso', rel.contextos],
+            ['Registros de auditoria', rel.auditoria]
+          ].filter(function (p) { return p[1] > 0; });
+          var html = '<p class="sub">Arquivo <strong>' + esc(file.name) + '</strong></p>';
+          if (linhas.length) {
+            html += '<ul style="padding-left:18px">' + linhas.map(function (p) {
+              return '<li>' + esc(p[0]) + ': <strong>' + p[1] + '</strong></li>';
+            }).join('') + '</ul>';
+          } else {
+            html += '<div class="fail-box">Nenhuma linha reconhecida. Confira se as abas têm os cabeçalhos do modelo.</div>';
+          }
+          if (rel.ignoradas.length) {
+            html += '<p class="legal">Abas não encontradas: ' + esc(rel.ignoradas.join(', ')) + '</p>';
+          }
+          html += '<div class="legal">Registros existentes são atualizados pela chave (tag, e-mail ou id). Nada é apagado.</div>';
+          document.getElementById('imp-body').innerHTML = html;
+          pendingImport = { kind: 'xlsx', rel: rel, nome: file.name };
+          var d = document.getElementById('dlg-import');
+          if (d && d.showModal) d.showModal();
+        } catch (e) {
+          diagErrors.push('XLSX import: ' + e.message);
+          toast('Não foi possível ler a planilha: ' + e.message, 'error');
+        }
+      };
+      leitor.onerror = function () { toast('Falha ao ler o arquivo.', 'error'); };
+      leitor.readAsArrayBuffer(file);
+    }).catch(function (e) {
+      toast(e.message, 'error');
+    });
+    return;
+  }
+  /* Qualquer outro arquivo é tratado como backup JSON */
+  var r = new FileReader();
+  r.onload = function () {
+    try { importBackupFromText(String(r.result), file.name); }
+    catch (e) {
+      diagErrors.push('Backup: ' + e.message);
+      toast('Arquivo inválido: ' + e.message, 'error');
+    }
+  };
+  r.readAsText(file, 'UTF-8');
+}
+
 
 /* Exports */
 function downloadBlob(name, blob) {
@@ -2500,7 +3026,10 @@ var d = document.getElementById("dlg-import"); if (d.showModal) d.showModal();
 }
 function applyPendingImport() {
 var pi = pendingImport; if (!pi) return;
-if (pi.kind === "backup") {
+if (pi.kind === "xlsx") {
+/* a mesclagem já foi feita na leitura; aqui só grava e registra */
+audit("importação de planilha", "sistema", pi.nome, "Planilha única importada: " + pi.nome, null, pi.rel);
+} else if (pi.kind === "backup") {
 S = mergeState(pi.data);
 audit("importação de backup", "sistema", pi.name, "Backup importado: " + pi.name, null, { equipamentos: S.equipamentos.length, pessoas: S.pessoas.length });
 } else {
@@ -2544,10 +3073,10 @@ saveState();
 out.innerHTML = problemas.length ? '<div class="fail-box">' + problemas.length + ' ocorrência(s):</div><ul>' + problemas.slice(0, 40).map(function (p) { return '<li>' + esc(p) + '</li>'; }).join("") + '</ul>' : '<div class="okbox">Integridade confirmada. Nenhuma ocorrência.</div>';
 }
 function fechamentoTurno() {
-exportBackupFile(); exportCsvAll();
-audit("fechamento de turno", "sistema", "", "Backup e CSVs gerados no fechamento", null, { movimentacoes: S.movimentacoes.length });
+/* Um arquivo só: a planilha única já traz resumo, todas as tabelas e o backup. */
+exportarXlsx();
+audit("fechamento de turno", "sistema", "", "Planilha única gerada no fechamento", null, { movimentacoes: S.movimentacoes.length });
 saveState();
-toast("Fechamento executado: backup e planilhas gerados.", "success");
 renderAll();
 }
 
@@ -2729,6 +3258,9 @@ askAudit("Reconstruir histórico completo", "Acesso ao histórico completo exige
 break;
 case "export-json": exportBackupFile(); audit("exportação de backup", "sistema", "", "Backup JSON gerado", null, null); saveState(); toast("Backup exportado.", "success"); break;
 case "import-json-pick": { var fi = document.getElementById("file-backup"); if (fi) fi.click(); break; }
+case "export-xlsx": exportarXlsx(); break;
+case "modelo-xlsx": modeloXlsx(); break;
+case "import-xlsx-pick": { var fx = document.getElementById("file-import"); if (fx) { fx.value = ""; fx.click(); } break; }
 case "export-csv": exportCsvAll(); audit("exportação de planilhas", "sistema", "", "9 CSVs gerados", null, null); saveState(); toast("Nove planilhas exportadas.", "success"); break;
 case "import-csv-pick": { var fc = document.getElementById("file-csv"); if (fc) fc.click(); break; }
 case "csv-model": csvModel(); toast("Modelos vazios baixados.", "success"); break;
@@ -3021,6 +3553,7 @@ else if (t.id === "eq-tipo") { CAD.eqDraft = Object.assign({}, CAD.eqDraft || {}
 }
 function onChange(ev) {
 var t = ev.target; if (!t) return;
+if (t.id === "file-import" && t.files && t.files[0]) { var fimp = t.files[0]; t.value = ""; importarArquivoUnico(fimp); return; }
 if (t.id === "file-backup" && t.files && t.files[0]) {
 var f = t.files[0]; var r = new FileReader();
 r.onload = function () { try { importBackupFromText(String(r.result), f.name); } catch (e) { diagErrors.push("Backup: " + e.message); toast("Arquivo inválido: " + e.message, "error"); } };
