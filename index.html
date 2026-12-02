@@ -1160,7 +1160,7 @@ body{background:#fff}
 <div class="hdr-title">Controle de Equipamentos</div>
 <div style="font-size:12px;color:#475569">Pilar de Segurança · Terminal Portuário · Almoxarifado de EPI</div>
 </div>
-<span class="pill info" style="margin-left:6px">v6.0 · registro oficial</span>
+<span class="pill info" style="margin-left:6px">v6.1 · registro oficial</span>
 <div class="hdr-actions">
 <span id="op-chip" class="pill">Operador: não identificado</span>
 <button class="btn-x" id="btn-diag" type="button">Diagnóstico</button>
@@ -1186,7 +1186,7 @@ body{background:#fff}
 <section class="view" id="v-diag" role="tabpanel" aria-label="Diagnóstico"></section>
 </main>
 
-<footer class="footer">Pilar de Segurança · Terminal Portuário · Almoxarifado de EPI · v6.0</footer>
+<footer class="footer">Pilar de Segurança · Terminal Portuário · Almoxarifado de EPI · v6.1</footer>
 
 <dialog class="dlg" id="dlg-audit"><div class="in">
 <h3 id="audit-title" style="margin:0 0 6px;color:var(--brand)">Registro de auditoria</h3>
@@ -1287,8 +1287,8 @@ return {
 equipamentos: [], pessoas: [], tipos: [],
 listasApoio: { espacos: [], pets: [], ancoragens: [], atividades: [] },
 movimentacoes: [], checklistsExecutados: [], respostas: [], naoConformidades: [],
-liberacoes: [], auditoria: [], filaSincronizacao: [], roteiro: {},
-meta: { ultimoBackup: null, ultimoSalvamento: null, operador: "", sessaoEmail: "" },
+liberacoes: [], auditoria: [], filaSincronizacao: [], roteiro: {}, contextosUso: [],
+meta: { ultimoBackup: null, ultimoSalvamento: null, operador: "", sessaoEmail: "", sheetsUrl: "", ultimaSync: "", ultimaSyncStatus: "" },
 versaoEsquema: SCHEMA
 };
 }
@@ -1382,16 +1382,29 @@ var max = 0;
 S.equipamentos.forEach(function (e) { var m = /EPI-(\d+)/.exec(e.tag || ""); if (m) max = Math.max(max, parseInt(m[1], 10)); });
 return "EPI-" + ("0000" + (max + 1)).slice(-4);
 }
+/* Converte "AAAA-MM-DD" ou "AAAA-MM-DD HH:MM" em Date local.
+   new Date("2026-01-01:00") é inválido no Safari e retorna NaN — por isso o parser manual. */
+function parseData(v) {
+if (!v) return null;
+if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+var s = String(v).trim();
+var m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(s);
+if (m) {
+var d = new Date(+m[1], (+m[2]) - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+return isNaN(d.getTime()) ? null : d;
+}
+var f = new Date(s);
+return isNaN(f.getTime()) ? null : f;
+}
 function addDays(dStr, n) {
-var d = new Date(dStr.replace(" ", "T") + ":00");
-if (isNaN(d.getTime())) d = new Date();
+var d = parseData(dStr) || new Date();
 d.setDate(d.getDate() + n);
-return d.toISOString().slice(0, 10);
+return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
 }
 function daysBetween(a, b) {
-var x = new Date(a.replace(" ", "T") + ":00").getTime();
-var y = new Date(b.replace(" ", "T") + ":00").getTime();
-return Math.round((y - x) / 86400000);
+var x = parseData(a), y = parseData(b);
+if (!x || !y) return 0;
+return Math.round((y.getTime() - x.getTime()) / 86400000);
 }
 function opEmail() { return S.meta.sessaoEmail || ""; }
 function emailOk(v) { return /^[^\s@]+@bunge\.com$/i.test(String(v || "").trim()); }
@@ -1543,39 +1556,102 @@ function updateKpVisor() { var v = document.getElementById("kp-visor"); if (v) v
 /* ============ AÇÕES DE REGISTRO (ESCRITA) ============ */
 function sortedActive(list) { return list.filter(function (x) { return x.ativo !== false; }); }
 
+/* Gates do equipamento. Três deles são condicionais ao tipo:
+   - bump test e calibração só existem onde o item é medidor/sensível,
+   - inspeção periódica só vale para NR-33/NR-35.
+   Um item sem certificado não pode ser bloqueado para sempre: o gate
+   aponta pendência, mas só reprova quando o dado existe e está vencido. */
+function categoriaDoEquip(eq) {
+var t = eqTipo(eq);
+return t ? (t.categoria || "Geral") : "Geral";
+}
+function exigeCertificado(eq) {
+return isGasNeeded(eq) || categoriaDoEquip(eq) === "Espaço confinado NR-33";
+}
+function exigeInspecao(eq) {
+var c = categoriaDoEquip(eq);
+return c === "Espaço confinado NR-33" || c === "Trabalho em altura NR-35";
+}
 function gateEquip(eq) {
 var rows = [];
 var fails = [];
-var t = eqTipo(eq);
-var bumpOk = false, bumpDate = "", bumpValid = "";
-if (eq.bump && eq.bump.data_hora) {
-bumpDate = eq.bump.data_hora;
-bumpValid = addHours(bumpDate, 24);
-bumpOk = daysBetween(nowStr(), bumpValid) >= 0 && nowStr() <= bumpValid;
-} else if (isGasNeeded(eq)) { bumpOk = false; }
+var avisos = [];
+if (!eq) return { rows: [{ label: "Equipamento", val: "não selecionado", ok: false }], fails: ["Equipamento não selecionado"], avisos: [], ok: false };
+
+/* 1. Bump test — só para detector de gás */
 if (isGasNeeded(eq)) {
-rows.push({ label: "Bump test", val: bumpDate ? bumpDate + " · válido até " + bumpValid : "sem registro", ok: bumpOk });
-if (!bumpOk) fails.push("Bump test vencido ou ausente (validade 24 h)");
+var bumpDate = (eq.bump && eq.bump.data_hora) || "";
+var bumpValid = bumpDate ? addHours(bumpDate, 24) : "";
+var bumpOk = !!bumpValid && dataValida(bumpValid);
+rows.push({ label: "Bump test (24 h)", val: bumpDate ? "realizado " + bumpDate + " · válido até " + bumpValid : "sem registro", ok: bumpOk });
+if (!bumpOk) fails.push(bumpDate ? "Bump test vencido (validade 24 h)" : "Bump test não registrado");
 } else {
-rows.push({ label: "Bump test", val: "não aplicável a este tipo", ok: true });
+rows.push({ label: "Bump test (24 h)", val: "não se aplica a este tipo", ok: true });
 }
+
+/* 2. Calibração — medidores e itens de espaço confinado */
 var calValid = eq.calib_validade || "";
-var calOk = !!calValid && calValid >= todayStr();
+if (exigeCertificado(eq)) {
+var calOk = !!calValid && dataValida(calValid);
 rows.push({ label: "Calibração", val: (eq.calib_numero || "sem número") + " · " + (eq.calib_laboratorio || "sem laboratório") + " · validade " + (calValid || "—"), ok: calOk });
-if (!calOk) fails.push("Calibração vencida ou sem certificado");
-var per = (t && (t.nome.indexOf("Multigás") > -1 || t.nome.indexOf("Cinto") > -1 || t.nome.indexOf("Talabarte") > -1 || t.nome.indexOf("Trava") > -1)) ? 30 : 90;
+if (!calOk) fails.push(calValid ? "Calibração vencida em " + calValid : "Calibração sem certificado");
+} else {
+rows.push({ label: "Calibração", val: "não se aplica a este tipo", ok: true });
+}
+
+/* 3. Inspeção periódica — NR-33 / NR-35 */
+var per = isGasNeeded(eq) ? 30 : 90;
+if (exigeInspecao(eq)) {
 var insp = eq.ultima_inspecao || "";
-var inspOk = !!insp && daysBetween(insp, todayStr()) <= per;
-rows.push({ label: "Última inspeção", val: (insp || "sem registro") + " · periodicidade " + per + " dias", ok: inspOk });
-if (!inspOk) fails.push("Inspeção fora da periodicidade de " + per + " dias");
+var dias = insp ? daysBetween(insp, todayStr()) : null;
+var inspOk = insp ? (dias !== null && dias <= per) : false;
+rows.push({ label: "Última inspeção", val: (insp || "sem registro") + " · periodicidade " + per + " dias" + (insp ? " · " + dias + " dia(s)" : ""), ok: inspOk });
+if (!inspOk) fails.push(insp ? "Inspeção fora da periodicidade de " + per + " dias (" + dias + " dias)" : "Inspeção nunca registrada");
+} else {
+rows.push({ label: "Última inspeção", val: "não se aplica a este tipo", ok: true });
+}
+
+/* 4. Situação do item */
 var st = eq.status || "";
-var stOk = st === "Disponível" || st === "Emprestado";
+var stOk = st === "Disponível";
 rows.push({ label: "Situação do item", val: st || "—", ok: stOk });
-if (!stOk) fails.push("Situação não permite retirada (" + st + ")");
-return { rows: rows, fails: fails, ok: fails.length === 0 };
+if (!stOk) {
+if (st === "Emprestado") {
+var aberto = S.movimentacoes.filter(function (m) { return m.tag === eq.tag && m.operacao === "Retirada" && m.resultado === "Retirado"; })[0];
+fails.push("Item já está com " + (aberto ? aberto.pessoa_email : (eq.comQuem || "outra pessoa")) + " — devolva antes de retirar de novo");
+} else if (st === "Quarentena") {
+fails.push("Item em quarentena por não conformidade");
+} else if (st === "Manutenção") {
+fails.push("Item em manutenção");
+} else {
+fails.push("Situação não permite retirada (" + st + ")");
+}
+}
+
+/* 5. Não conformidade aberta */
+var ncAberta = (S.naoConformidades || []).filter(function (n) { return n.tag === eq.tag && (n.status || "").indexOf("Aberta") === 0; })[0];
+if (ncAberta) {
+rows.push({ label: "Não conformidade", val: ncAberta.id + " em aberto", ok: false });
+fails.push("Há não conformidade aberta (" + ncAberta.id + ")");
+}
+
+return { rows: rows, fails: fails, avisos: avisos, ok: fails.length === 0 };
 }
 function isGasNeeded(eq) { var t = eqTipo(eq); return !!t && t.template === "NR-33 detector multigás"; }
-function addHours(dt, h) { var d = new Date(dt.replace(" ", "T") + ":00"); d.setHours(d.getHours() + h); return d.toISOString().slice(0, 16).replace("T", " "); }
+function addHours(dt, h) {
+var d = parseData(dt); if (!d) return "";
+d.setHours(d.getHours() + h);
+function p(n) { return (n < 10 ? "0" : "") + n; }
+return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+function isVencido(dtStr) {
+var d = parseData(dtStr); if (!d) return false;
+return d.getTime() < Date.now();
+}
+function dataValida(dtStr) {
+var d = parseData(dtStr); if (!d) return false;
+return d.getTime() >= Date.now();
+}
 
 function gatePessoa(p) {
 var fails = [];
@@ -1662,7 +1738,7 @@ RENDERERS.inicio = function (v) {
 var eqs = S.equipamentos;
 var disp = eqs.filter(function (e) { return e.status === "Disponível"; }).length;
 var quar = eqs.filter(function (e) { return e.status === "Quarentena"; }).length;
-var bumpVenc = eqs.filter(function (e) { return isGasNeeded(e) && !(e.bump && addHours(e.bump.data_hora, 24) >= nowStr()); }).length;
+var bumpVenc = eqs.filter(function (e) { return isGasNeeded(e) && !(e.bump && dataValida(addHours(e.bump.data_hora, 24))); }).length;
 var bloq = S.pessoas.filter(function (p) { return p.ativo !== false && !(gatePessoa(p).ok); }).length;
 var nr35Venc = eqs.filter(function (e) { var per = 30; return isNR35(e) && e.ultima_inspecao && daysBetween(e.ultima_inspecao, todayStr()) > per - 7 && daysBetween(e.ultima_inspecao, todayStr()) <= per; }).length;
 var steps = [
@@ -1759,6 +1835,9 @@ var g = gateEquip(eq);
 h += '<div class="gate ' + (g.ok ? "" : "fail") + '" style="margin-top:12px"><strong>Gate de equipamento · ' + esc(eq.tag) + '</strong>';
 g.rows.forEach(function (r) { h += '<div class="line"><span>' + esc(r.label) + '</span><span>' + esc(r.val) + ' ' + (r.ok ? '<span class="pill ok">OK</span>' : '<span class="pill bad">Falha</span>') + '</span></div>'; });
 if (!g.ok) h += '<div class="why">Motivo: ' + esc(g.fails.join("; ")) + '</div>';
+if (isGasNeeded(eq) && !(eq.bump && dataValida(addHours(eq.bump.data_hora, 24)))) {
+h += '<div style="margin-top:8px"><button class="btn-x primary" type="button" data-action="bump-reg" data-tag="' + esc(eq.tag) + '">Registrar bump test agora (validade 24 h)</button></div>';
+}
 h += '</div>';
 }
 }
@@ -1801,8 +1880,14 @@ var g = gatePessoa(p);
 return '<option value="' + esc(p.email) + '"' + (RET.pessoa === p.email ? " selected" : "") + '>' + esc(p.nome) + " · " + esc(p.area) + " · " + esc(p.turno) + (g.ok ? "" : " · ⚠ impedido") + '</option>';
 }).join("");
 }
+/* Seletor Sim/Não. Sempre parte do valor real recebido, nunca de um padrão fixo,
+   senão o clique é desfeito na re-renderização (bug do cadastro de pessoas). */
 function switchRow(label, id, val) {
-return '<div class="field"><span class="hint">' + esc(label) + '</span><div class="switch" role="group" aria-label="' + esc(label) + '"><button type="button" data-sw="' + id + '" data-val="Sim" aria-pressed="' + (val === "Sim") + '">Sim</button><button type="button" data-sw="' + id + '" data-val="Não" data-no aria-pressed="' + (val === "Não") + '">Não</button></div></div>';
+var v = (val === "Sim" || val === true) ? "Sim" : (val === "Não" || val === false) ? "Não" : "";
+return '<div class="field"><span class="hint">' + esc(label) + '</span><div class="switch" role="group" aria-label="' + esc(label) + '">'
++ '<button type="button" data-sw="' + id + '" data-val="Sim" aria-pressed="' + (v === "Sim") + '">Sim</button>'
++ '<button type="button" data-sw="' + id + '" data-val="Não" data-no aria-pressed="' + (v === "Não") + '">Não</button>'
++ '</div>' + (v === "" ? '<span class="hint" style="color:#b45309">Escolha Sim ou Não</span>' : '') + '</div>';
 }
 
 function stepChecklist() {
@@ -2091,7 +2176,7 @@ return h;
 }
 
 /* ============ CADASTRAR ============ */
-var CAD = { sec: "equip", eqEdit: "", pessoaEdit: "", tipoEdit: "", eqDraft: null, keepFields: null };
+var CAD = { sec: "equip", eqEdit: "", pessoaEdit: "", tipoEdit: "", eqDraft: null, keepFields: null, pessoaDraft: null };
 RENDERERS.cadastrar = function (v) {
 var h = '<div class="card"><h2>Cadastrar</h2><p class="sub">Única área com digitação livre — espelha os formulários de cadastro no Power Apps.</p>';
 h += '<div class="chips">' + [["equip", "Equipamentos"], ["pessoa", "Pessoas"], ["tipo", "Tipos de equipamento"], ["listas", "Listas de apoio"]].map(function (s) { return '<button type="button" class="chip" data-chip="cadsec" data-val="' + s[0] + '" aria-pressed="' + (CAD.sec === s[0]) + '">' + s[1] + '</button>'; }).join("") + '</div></div>';
@@ -2119,14 +2204,12 @@ h += campo("eq-lote", "Lote", d.lote, "Lote de compra");
 h += campo("eq-fabdata", "Data de fabricação", d.data_fabricacao, "AAAA-MM-DD", "date");
 h += campo("eq-forn", "Fornecedor", d.fornecedor, "Ex.: Distribuidora Segurança Sul");
 h += campo("eq-prazo", "Prazo padrão de devolução (dias)", d.prazo_dias, "Número de dias", "number");
-if (isConf) {
-h += '<div class="card" style="background:#f8fafc"><h3>Certificado de calibração</h3><p class="sub">Exibido porque o tipo é Espaço confinado NR-33.</p>';
+h += '<div class="card" id="eq-cal-box" style="background:#f8fafc"' + (isConf ? "" : " hidden") + '><h3>Certificado de calibração</h3><p class="sub">Exigido para medidores e itens de espaço confinado.</p>';
 h += campo("eq-calnum", "Número", d.calib_numero, "Nº do certificado") + campo("eq-callab", "Laboratório", d.calib_laboratorio, "Laboratório credenciado") + campo("eq-calval", "Validade", d.calib_validade, "AAAA-MM-DD", "date") + '</div>';
-}
 h += campo("eq-insp", "Data da última inspeção", d.ultima_inspecao, "AAAA-MM-DD", "date");
 h += '<div class="field"><label for="eq-status">Status inicial</label><select class="inp" id="eq-status">' + ["Disponível", "Quarentena", "Manutenção", "Descartado"].map(function (s) { return '<option' + (d.status === s ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></div>';
 h += campo("eq-obs", "Observações", d.observacoes, "Opcional");
-h += '<div class="legal" style="margin:10px 0">' + (tipoObj ? (tipoObj.checklist ? "Checklist aplicado: template " + esc(tipoObj.template) : "Este tipo não possui checklist") : "Selecione um tipo para ver o checklist aplicado.") + '</div>';
+h += '<div class="legal" style="margin:10px 0" id="eq-checklist-info">' + (tipoObj ? (tipoObj.checklist ? "Checklist aplicado: " + esc(tipoObj.template) : "Este tipo não possui checklist") : "Selecione um tipo para ver o checklist aplicado.") + '</div>';
 h += '<div class="row"><button class="btn-x primary" type="button" data-action="eq-save-auth">Salvar cadastro</button><button class="btn-x green" type="button" data-action="eq-save-next">Salvar e cadastrar próximo</button></div>';
 h += '<h3 style="margin-top:16px">Equipamentos cadastrados</h3>';
 if (!S.equipamentos.length) h += vazioTxt("Nenhum equipamento cadastrado. Use o formulário acima para criar o primeiro.");
@@ -2140,12 +2223,14 @@ return '<div class="field"><label for="' + id + '">' + esc(label) + '</label><in
 function cadPessoa() {
 var h = '<div class="card"><h3>Pessoas</h3><p class="sub">O e-mail corporativo identifica a pessoa e não pode ser alterado depois de cadastrado.</p>';
 h += '<div class="sel-alert">Única área com digitação — espelha os formulários de cadastro no Power Apps.</div>';
-h += '<div class="field"><label for="pe-email">E-mail corporativo</label><input class="inp" id="pe-email" type="email" placeholder="nome@bunge.com" autocomplete="email"></div>';
-h += campo("pe-nome", "Nome", "", "Nome completo");
-h += '<div class="field"><label for="pe-area">Área/Setor</label><select class="inp" id="pe-area">' + DOMAIN.areas.map(function (a) { return '<option>' + a + '</option>'; }).join("") + '</select></div>';
-h += '<div class="field"><label for="pe-turno">Turno</label><select class="inp" id="pe-turno">' + DOMAIN.turnos.map(function (a) { return '<option>' + a + '</option>'; }).join("") + '</select></div>';
-h += switchRow("ASO", "pe-aso", "Não") + '<div class="field"><label for="pe-func">Função NR-33</label><select class="inp" id="pe-func">' + DOMAIN.funcoes.map(function (a) { return '<option>' + a + '</option>'; }).join("") + '</select></div>' + switchRow("Treinamento NR-33", "pe-nr33", "Não") + switchRow("Treinamento NR-35", "pe-nr35", "Não");
-h += '<div class="row"><button class="btn-x primary" type="button" data-action="pe-save-auth">Salvar pessoa</button><button class="btn-x green" type="button" data-action="pe-save-next">Salvar e cadastrar próximo</button></div>';
+var editando = PE_FORM.editando ? findPessoa(PE_FORM.editando) : null;
+h += '<div class="field"><label for="pe-email">E-mail corporativo</label><input class="inp" id="pe-email" type="email" placeholder="nome@bunge.com" autocomplete="email" value="' + esc(editando ? editando.email : "") + '"' + (editando ? ' readonly style="background:#f1f5f9"' : "") + '></div>';
+h += campo("pe-nome", "Nome", editando ? editando.nome : "", "Nome completo");
+h += '<div class="field"><label for="pe-area">Área/Setor</label><select class="inp" id="pe-area">' + DOMAIN.areas.map(function (a) { return '<option' + (editando && editando.area === a ? " selected" : "") + '>' + a + '</option>'; }).join("") + '</select></div>';
+h += '<div class="field"><label for="pe-turno">Turno</label><select class="inp" id="pe-turno">' + DOMAIN.turnos.map(function (a) { return '<option' + (editando && editando.turno === a ? " selected" : "") + '>' + a + '</option>'; }).join("") + '</select></div>';
+h += switchRow("ASO", "pe-aso", getSw("pe-aso")) + '<div class="field"><label for="pe-func">Função NR-33</label><select class="inp" id="pe-func">' + DOMAIN.funcoes.map(function (a) { return '<option' + (PE_FORM.nr33Funcao === a ? " selected" : "") + '>' + a + '</option>'; }).join("") + '</select></div>' + switchRow("Treinamento NR-33", "pe-nr33", getSw("pe-nr33")) + switchRow("Treinamento NR-35", "pe-nr35", getSw("pe-nr35"));
+if (editando) h += '<div class="row"><button class="btn-x primary" type="button" data-action="pe-save-auth">Salvar alterações</button><button class="btn-x" type="button" data-action="pe-cancelar">Cancelar edição</button></div>';
+else h += '<div class="row"><button class="btn-x primary" type="button" data-action="pe-save-auth">Salvar pessoa</button><button class="btn-x green" type="button" data-action="pe-save-next">Salvar e cadastrar próximo</button></div>';
 h += '<h3 style="margin-top:16px">Pessoas cadastradas</h3>';
 if (!S.pessoas.length) h += vazioTxt("Nenhuma pessoa cadastrada ainda.");
 else h += '<div style="overflow-x:auto"><table class="tb"><thead><tr><th>Nome</th><th>E-mail</th><th>Área/Setor</th><th>Situação</th><th>Ações</th></tr></thead><tbody>' + S.pessoas.map(function (p) { var g = gatePessoa(p); return '<tr><td>' + esc(p.nome) + '</td><td>' + esc(p.email) + '</td><td>' + esc(p.area) + '</td><td>' + (g.ok ? '<span class="pill ok">Liberada</span>' : '<span class="pill bad">Bloqueada</span>') + '</td><td><div class="row"><button class="btn-x" type="button" data-action="pe-edit" data-email="' + esc(p.email) + '">Editar</button><button class="btn-x danger" type="button" data-action="inativar" data-kind="pe" data-id="' + esc(p.email) + '">Inativar</button></div></td></tr>'; }).join("") + '</tbody></table></div>';
@@ -2223,9 +2308,14 @@ h += '<div class="grid"><button class="bigbtn sec" style="min-height:60px" type=
 h += '<div class="row" style="margin-top:12px"><button class="btn-x" type="button" data-action="export-csv">Exportar planilhas (CSV)</button><button class="btn-x" type="button" data-action="import-csv-pick">Importar planilhas (CSV)</button><button class="btn-x" type="button" data-action="csv-model">Baixar modelo vazio</button></div></div>';
 h += '<div class="card"><h3>Armazenamento</h3><p class="sub">Chave e volume do registro local.</p><div class="grid">' + kpi2("Chave", KEY6) + kpi2("Último salvamento", S.meta.ultimoSalvamento || "—") + kpi2("Último backup", S.meta.ultimoBackup || "—") + kpi2("Volume", volume + " KB · " + storageKind) + '</div>';
 h += '<div class="chips" style="margin-top:10px">' + Object.keys(counts).map(function (k) { return '<span class="pill info">' + k + ': ' + counts[k] + '</span>'; }).join("") + '</div></div>';
+h += '<div class="card hi"><h3>Sincronização com Google Sheets</h3><p class="sub">Envia equipamentos, pessoas, movimentos e auditória para a planilha oficial. O padrão das colunas é o mesmo das listas do SharePoint.</p>';
+h += '<div class="field"><label for="sync-url">Endereço do Web App (Apps Script)</label><input class="inp" id="sync-url" value="' + esc(S.meta.sheetsUrl || "") + '" placeholder="https://script.google.com/macros/s/.../exec"><span class="hint">Cole o endereço terminado em /exec. Fica salvo neste aparelho.</span></div>';
+h += '<div class="row"><button class="btn-x primary" type="button" data-action="sync-salvar">Salvar endereço</button><button class="btn-x green" type="button" data-action="sync-agora">Sincronizar agora</button></div>';
+h += '<div class="grid" style="margin-top:10px">' + kpi2("Pendentes na fila", String(S.filaSincronizacao.length)) + kpi2("Última sincronização", S.meta.ultimaSync || "nunca") + kpi2("Situação", S.meta.ultimaSyncStatus || "—") + '</div>';
+h += '<p class="legal" style="margin-top:8px">Se ficar sem sinal, o registro continua no aparelho e vai na próxima sincronização. Nunca perca um registro por falta de rede.</p></div>';
 h += '<div class="card"><h3>Integridade do registro</h3><p class="sub">Confere contagens e campos obrigatórios.</p><button class="btn-x" type="button" data-action="integridade">Verificar integridade</button><div id="integ-out" style="margin-top:10px"></div></div>';
 h += '<div class="card"><h3>Fechamento de turno</h3><p class="sub">Exporta o backup e os CSVs e registra auditoria.</p><button class="btn-x green" type="button" data-action="fechamento">Executar fechamento</button></div>';
-h += '<div class="card"><h3>Versão do app</h3><p class="sub">Controle de Equipamentos · v6.0 · build 01/12/2026 · esquema 7</p></div>';
+h += '<div class="card"><h3>Versão do app</h3><p class="sub">Controle de Equipamentos · v6.1 · build 02/12/2026 · esquema 7</p></div>';
 h += '<div class="card"><h3>Sobre a senha</h3><p class="legal">A senha roda no navegador e é visível no código-fonte. Funciona como barreira de procedimento e rastro de autoria, não como segurança criptográfica. No Power Apps isso vira papel de segurança com Entra ID e auditoria nativa do Dataverse.</p></div>';
 h += '<div class="card"><h3>Simulação de Power Apps</h3><p class="sub">Equivalências previstas para a migração.</p><div style="overflow-x:auto"><table class="tb"><thead><tr><th>Neste app</th><th>No Power Apps</th></tr></thead><tbody><tr><td>Lista pesquisável</td><td>ComboBox com SearchFields</td></tr><tr><td>Controle segmentado</td><td>Radio e Segmented</td></tr><tr><td>Seleção de pessoa</td><td>Lookup em vez de digitação</td></tr><tr><td>QR</td><td>Scanner de código de barras</td></tr><tr><td>Fotos</td><td>Coluna de arquivo</td></tr><tr><td>Coleções locais</td><td>Coleção local nesta fase; Dataverse na migração</td></tr></tbody></table></div></div>';
 h += '<div class="card"><h3>Ações destrutivas</h3><p class="sub">Exigem senha e confirmação dupla.</p><div class="row"><button class="btn-x" type="button" data-action="restaurar-base">Restaurar base vazia</button><button class="btn-x danger" type="button" data-action="limpar-tudo">Limpar tudo</button></div></div>';
@@ -2233,6 +2323,62 @@ h += '<div class="card"><h3>Auditoria</h3><p class="sub">Registros recentes. Exp
 h += '<div style="overflow-x:auto;margin-top:8px"><table class="tb"><thead><tr><th>Hora</th><th>Operador</th><th>Ação</th><th>Detalhe</th></tr></thead><tbody>' + (S.auditoria.slice(0, 30).map(function (a) { return '<tr><td>' + esc(a.data_hora) + '</td><td>' + esc(a.operador_email) + '</td><td>' + esc(a.acao) + '</td><td>' + esc(a.detalhe) + '</td></tr>'; }).join("") || '<tr><td colspan="4">' + vazioTxt("Nenhum registro de auditoria ainda.") + '</td></tr>') + '</tbody></table></div></div>';
 v.innerHTML = h;
 };
+
+/* ============ SINCRONIZAÇÃO COM GOOGLE SHEETS ============
+   O app é estático (GitHub Pages). O destino é um Web App do Google Apps Script
+   publicado na conta que já existe, que grava numa planilha com as MESMAS colunas
+   que as listas do SharePoint terão. Nenhum servidor novo para manter. */
+var TABELAS_SYNC = [
+{ chave: "cr_equipamento", aba: "Equipamentos", id: "tag" },
+{ chave: "cr_pessoa", aba: "Pessoas", id: "email" },
+{ chave: "cr_movimentacao", aba: "Movimentos", id: "id" },
+{ chave: "cr_checklist_execucao", aba: "ChecklistExecucao", id: "id" },
+{ chave: "cr_checklist_resposta", aba: "ChecklistResposta", id: "" },
+{ chave: "cr_nao_conformidade", aba: "NaoConformidades", id: "id" },
+{ chave: "cr_liberacao", aba: "Liberacoes", id: "id" },
+{ chave: "cr_auditoria", aba: "Auditoria", id: "id" }
+];
+function pacoteSync() {
+var out = { geradoEm: nowStr(), operador: S.meta.sessaoEmail || "", tabelas: {} };
+TABELAS_SYNC.forEach(function (t) {
+out.tabelas[t.aba] = { colunas: CSV_SPEC[t.chave], chave: t.id, linhas: rowsFor(t.chave) };
+});
+return out;
+}
+function sincronizarSheets(cb) {
+var url = (S.meta.sheetsUrl || "").trim();
+if (!url) { toast("Informe o endereço do Web App do Apps Script em Dados.", "error"); if (cb) cb(false); return; }
+if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec/.test(url)) {
+toast("O endereço precisa ser o /exec do Web App publicado.", "error"); if (cb) cb(false); return;
+}
+var pacote = pacoteSync();
+var payload = JSON.stringify(pacote);
+/* text/plain evita o preflight de CORS que o Apps Script não responde. */
+fetch(url, { method: "POST", mode: "cors", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: payload })
+.then(function (r) { return r.text().then(function (t) { return { ok: r.ok, texto: t }; }); })
+.then(function (r) {
+var resultado = {};
+try { resultado = JSON.parse(r.texto); } catch (e) {}
+if (r.ok && resultado.ok !== false) {
+S.meta.ultimaSync = nowStr();
+S.meta.ultimaSyncStatus = "ok";
+S.filaSincronizacao = [];
+audit("sincronização", "sistema", "sheets", "Enviado: " + Object.keys(pacote.tabelas).map(function (k) { return k + " " + pacote.tabelas[k].linhas.length; }).join(", "), null, null);
+saveState(); toast("Planilha atualizada.", "success");
+if (cb) cb(true);
+} else {
+S.meta.ultimaSyncStatus = "erro";
+saveState(); toast("A planilha recusou o envio: " + (resultado.erro || r.texto.slice(0, 120)), "error");
+if (cb) cb(false);
+}
+})
+.catch(function (e) {
+S.meta.ultimaSyncStatus = "erro";
+diagErrors.push("Sincronização: " + e.message);
+saveState(); toast("Sem conexão com a planilha. Os dados ficam salvos no aparelho.", "error");
+if (cb) cb(false);
+});
+}
 
 /* Exports */
 function downloadBlob(name, blob) {
@@ -2431,7 +2577,7 @@ v.innerHTML = h;
 function copiarRoteiro() {
 var R = S.roteiro || {};
 var lines = ROTEIRO_ITEMS.map(function (t, i) { var r = R[i] || {}; return "(" + (i + 1) + ") " + t + " → " + (r.v || "sem resposta") + (r.c ? " · " + r.c : ""); });
-var txt = "Validação do roteiro — Controle de Equipamentos v6.0\n" + lines.join("\n");
+var txt = "Validação do roteiro — Controle de Equipamentos v6.1\n" + lines.join("\n");
 copyText(txt, "Resumo copiado.");
 }
 function copyText(txt, okMsg) {
@@ -2472,6 +2618,15 @@ if (canAdvance()) { RET.step = Math.min(5, RET.step + 1); renderTab("retirar"); 
 break;
 case "ret-back":
 RET.step = Math.max(1, RET.step - 1); renderTab("retirar"); break;
+case "bump-reg": {
+var eqb = findEq(d.tag);
+if (!eqb) break;
+askAudit("Registrar bump test", "Registra o bump test de " + d.tag + ". Validade de 24 horas.", false, function (quem) {
+eqb.bump = { data_hora: nowStr(), operador_email: quem || opEmail() };
+audit("bump test", "equipamento", eqb.tag, "Bump test registrado", null, eqb.bump);
+});
+break;
+}
 case "scan-qr": {
 var eqs = S.equipamentos;
 if (!eqs.length) { toast("Nenhum equipamento para ler.", "error"); break; }
@@ -2549,11 +2704,19 @@ case "audit-cancel": document.getElementById("dlg-audit").close(); pendingAudit 
 case "inativar": openInativar(d.kind, d.id); break;
 case "ina-ok": applyInativar(); break;
 case "ina-cancel": document.getElementById("dlg-inativar").close(); break;
-case "eq-gen-tag": CAD.eqDraft = CAD.eqDraft || {}; CAD.eqDraft.tag = nextEpi(); renderTab("cadastrar"); break;
+case "eq-gen-tag": { var dd = lerEquipForm(); dd.tag = nextEpi(); CAD.eqDraft = dd; renderTab("cadastrar"); break; }
 case "eq-save-auth": case "eq-save-next": saveEquipAuth(act === "eq-save-next"); break;
 case "eq-edit": CAD.eqDraft = Object.assign({}, findEq(d.tag)); toast("Editando " + d.tag, "success"); renderTab("cadastrar"); break;
 case "pe-save-auth": case "pe-save-next": savePessoaAuth(act === "pe-save-next"); break;
-case "pe-edit": toast("Edição de pessoa: altere os campos e salve com senha.", "success"); break;
+case "pe-edit": {
+var p = findPessoa(d.email);
+if (!p) break;
+PE_FORM = { aso: p.aso || "", nr33: p.nr33 || "", nr35: p.nr35 || "", nr33Funcao: p.nr33Funcao || "Não possui", editando: p.email };
+SW["pe-aso"] = p.aso || ""; SW["pe-nr33"] = p.nr33 || ""; SW["pe-nr35"] = p.nr35 || "";
+CAD.sec = "pessoa"; renderTab("cadastrar");
+break;
+}
+case "pe-cancelar": limparPE(); renderTab("cadastrar"); break;
 case "tp-save-auth": saveTipoAuth(); break;
 case "ls-add-auth": saveListaAuth(); break;
 case "ficha": CONS.tag = d.tag; showTab("consultar"); break;
@@ -2566,6 +2729,13 @@ case "import-json-pick": { var fi = document.getElementById("file-backup"); if (
 case "export-csv": exportCsvAll(); audit("exportação de planilhas", "sistema", "", "9 CSVs gerados", null, null); saveState(); toast("Nove planilhas exportadas.", "success"); break;
 case "import-csv-pick": { var fc = document.getElementById("file-csv"); if (fc) fc.click(); break; }
 case "csv-model": csvModel(); toast("Modelos vazios baixados.", "success"); break;
+case "sync-salvar": {
+var elu = document.getElementById("sync-url");
+var val = (elu && elu.value || "").trim();
+if (val && !/^https?:\/\//.test(val)) { toast("Endereço inválido.", "error"); break; }
+S.meta.sheetsUrl = val; saveState(); toast("Endereço salvo.", "success"); renderTab("dados"); break;
+}
+case "sync-agora": sincronizarSheets(function () { renderTab("dados"); }); break;
 case "integridade": integridadeRun(); break;
 case "fechamento": askAudit("Fechamento de turno", "Exporta backup e planilhas e registra auditoria.", true, function () { fechamentoTurno(); }); break;
 case "restaurar-base": askAudit("Restaurar base vazia", "Apaga os dados atuais e restaura a base de domínio. Ação destrutiva.", true, function () { S = emptyState(); S.tipos = seedTipos(); S.listasApoio = seedListas(); audit("restauração de base", "sistema", "", "Base vazia restaurada", null, null); }); break;
@@ -2601,13 +2771,36 @@ inaState = null;
 }
 
 /* Cadastro com senha */
+/* Le o formulario de equipamento de volta para o rascunho, para que um
+   clique (gerar tag, trocar tipo) nao apague o que ja foi digitado. */
+function lerEquipForm() {
+var f = function (id) { var el = document.getElementById(id); return el ? el.value : undefined; };
+var d = CAD.eqDraft || {};
+["eq-tag:tag","eq-desc:descricao","eq-modelo:modelo","eq-fab:fabricante","eq-serie:serie","eq-ca:ca","eq-lote:lote","eq-fabdata:data_fabricacao","eq-forn:fornecedor","eq-prazo:prazo_dias","eq-calnum:calib_numero","eq-callab:calib_laboratorio","eq-calval:calib_validade","eq-insp:ultima_inspecao","eq-status:status","eq-obs:observacoes"].forEach(function (par) {
+var p2 = par.split(":"), v = f(p2[0]);
+if (v !== undefined) d[p2[1]] = v;
+});
+var tipo = f("eq-tipo"); if (tipo !== undefined) d.tipo = tipo;
+CAD.eqDraft = d;
+return d;
+}
+/* Mostra ou esconde o bloco de certificado conforme o tipo, sem re-renderizar. */
+function sincronizaEquipForm() {
+lerEquipForm();
+var t = findTipo(CAD.eqDraft.tipo);
+var box = document.getElementById("eq-cal-box");
+if (box) box.hidden = !(t && t.categoria === "Espaço confinado NR-33");
+var ajuda = document.getElementById("eq-checklist-info");
+if (ajuda) ajuda.textContent = t ? (t.checklist ? "Checklist aplicado: " + t.template : "Este tipo não possui checklist") : "Selecione um tipo para ver o checklist aplicado.";
+}
+
 function saveEquipAuth(next) {
-var tag = (document.getElementById("eq-tag") || {}).value || nextEpi();
-var tipo = (document.getElementById("eq-tipo") || {}).value || "";
+var form = lerEquipForm();
+var tag = (form.tag || "").trim() || nextEpi();
+var tipo = (document.getElementById("eq-tipo") || {}).value || (CAD.eqDraft || {}).tipo || "";
 if (!S.tipos.filter(function (t) { return t.ativo !== false; }).length) { toast("Cadastre um tipo antes.", "error"); return; }
 if (!tipo) { toast("Selecione o tipo.", "error"); return; }
-var val = function (id) { var el3 = document.getElementById(id); return el3 ? el3.value : ""; };
-var draft = { tag: tag, tipo: tipo, descricao: val("eq-desc"), modelo: val("eq-modelo"), fabricante: val("eq-fab"), serie: val("eq-serie"), ca: val("eq-ca"), lote: val("eq-lote"), data_fabricacao: val("eq-fabdata"), fornecedor: val("eq-forn"), prazo_dias: parseInt(val("eq-prazo"), 10) || 7, calib_numero: val("eq-calnum"), calib_laboratorio: val("eq-callab"), calib_validade: val("eq-calval"), ultima_inspecao: val("eq-insp"), status: val("eq-status") || "Disponível", observacoes: val("eq-obs") };
+var draft = { tag: tag, tipo: tipo, descricao: form.descricao || "", modelo: form.modelo || "", fabricante: form.fabricante || "", serie: form.serie || "", ca: form.ca || "", lote: form.lote || "", data_fabricacao: form.data_fabricacao || "", fornecedor: form.fornecedor || "", prazo_dias: parseInt(form.prazo_dias, 10) || 7, calib_numero: form.calib_numero || "", calib_laboratorio: form.calib_laboratorio || "", calib_validade: form.calib_validade || "", ultima_inspecao: form.ultima_inspecao || "", status: form.status || "Disponível", observacoes: form.observacoes || "" };
 askAudit(findEq(tag) ? "Editar equipamento" : "Cadastrar equipamento", "Registra o equipamento " + tag + " com auditoria.", true, function () {
 var ex = findEq(tag);
 var antes = ex ? JSON.parse(JSON.stringify(ex)) : null;
@@ -2616,23 +2809,48 @@ else S.equipamentos.push(Object.assign(draft, { criado_em: nowStr(), criado_por:
 audit(ex ? "edição de equipamento" : "cadastro de equipamento", "equipamento", tag, "Equipamento " + tag + " · " + tipo, antes, draft);
 if (next) {
 CAD.eqDraft = { tag: nextEpi(), tipo: draft.tipo, descricao: "", modelo: "", fabricante: "", serie: "", ca: "", lote: "", data_fabricacao: "", fornecedor: draft.fornecedor, prazo_dias: draft.prazo_dias, calib_numero: "", calib_laboratorio: "", calib_validade: "", ultima_inspecao: "", status: "Disponível", observacoes: "" };
-} else CAD.eqDraft = null;
+} else { CAD.eqDraft = null; var box = document.getElementById("eq-cal-box"); if (box) box.hidden = true; }
 });
 }
 function savePessoaAuth(next) {
 var email = (document.getElementById("pe-email") || {}).value || "";
-email = email.trim();
+email = email.trim().toLowerCase();
 if (!emailOk(email)) { toast("E-mail corporativo @bunge.com obrigatório.", "error"); return; }
-if (findPessoa(email)) { toast("Já existe pessoa com este e-mail.", "error"); return; }
-var nome = (document.getElementById("pe-nome") || {}).value || "";
-var pp = { email: email, nome: nome.trim() || email.split("@")[0], area: document.getElementById("pe-area").value, turno: document.getElementById("pe-turno").value, aso: getSw("pe-aso"), nr33: getSw("pe-nr33"), nr33Funcao: document.getElementById("pe-func").value, nr35: getSw("pe-nr35"), ativo: true, origem: "cadastro", criado_em: nowStr(), criado_por: opEmail(), atualizado_em: nowStr(), atualizado_por: opEmail() };
-askAudit("Cadastrar pessoa", "Cadastro de pessoa com e-mail " + email + ".", true, function () {
+var editando = findPessoa(PE_FORM.editando);
+if (!editando && findPessoa(email)) { toast("Já existe pessoa com este e-mail.", "error"); return; }
+
+/* ASO, NR-33 e NR-35 são obrigatórios: sem resposta o cadastro não avança. */
+var aviso = [];
+if (!getSw("pe-aso")) aviso.push("ASO");
+if (!getSw("pe-nr33")) aviso.push("NR-33");
+if (!getSw("pe-nr35")) aviso.push("NR-35");
+if (aviso.length) { toast("Responda Sim ou Não em: " + aviso.join(", "), "error"); return; }
+
+var nome = ((document.getElementById("pe-nome") || {}).value || "").trim();
+if (!nome) { toast("Informe o nome do colaborador.", "error"); return; }
+var dados = { nome: nome, area: document.getElementById("pe-area").value, turno: document.getElementById("pe-turno").value, aso: getSw("pe-aso"), nr33: getSw("pe-nr33"), nr33Funcao: document.getElementById("pe-func").value, nr35: getSw("pe-nr35") };
+
+askAudit(editando ? "Editar pessoa" : "Cadastrar pessoa", "Alteração de cadastro com registro de autoria.", true, function (who) {
+if (editando) {
+var antes = JSON.parse(JSON.stringify(editando));
+Object.assign(editando, dados, { atualizado_em: nowStr(), atualizado_por: who });
+audit("edição de pessoa", "pessoa", email, editando.nome + " · " + editando.area, antes, dados);
+} else {
+var pp = Object.assign({ email: email, ativo: true, origem: "cadastro", criado_em: nowStr(), criado_por: who, atualizado_em: nowStr(), atualizado_por: who }, dados);
 S.pessoas.push(pp);
-audit("cadastro de pessoa", "pessoa", email, pp.nome + " · " + pp.area, null, { turno: pp.turno });
+audit("cadastro de pessoa", "pessoa", email, pp.nome + " · " + pp.area, null, dados);
+}
+limparPE();
+if (next && !editando) { /* próximo em branco */ }
+CAD.pessoaDraft = null;
 });
 }
 var SW = {};
-function getSw(id) { return SW[id] || "Não"; }
+function getSw(id, padrao) { return SW[id] || padrao || ""; }
+/* Formulario de pessoa: guarda o que foi digitado para a tela nao perder o conteudo
+   a cada clique (antes, cada clique reconstruia a tela e apagava tudo). */
+var PE_FORM = { aso: "", nr33: "", nr35: "", nr33Funcao: "Não possui", editando: "" };
+function limparPE() { PE_FORM = { aso: "", nr33: "", nr35: "", nr33Funcao: "Não possui", editando: "" }; SW = {}; }
 function saveTipoAuth() {
 var nome = (document.getElementById("tp-nome") || {}).value || "";
 if (!nome.trim()) { toast("Informe o nome do tipo.", "error"); return; }
@@ -2668,6 +2886,26 @@ document.getElementById("dlg-lib").showModal();
 }
 
 /* ============ DELEGAÇÃO ÚNICA ============ */
+/* Atualiza o estado visual de um par Sim/Não sem reconstruir a tela. */
+function marcarSwitch(btn) {
+var grupo = btn.parentNode;
+if (!grupo) return;
+[].forEach.call(grupo.querySelectorAll("button[data-sw]"), function (b) {
+b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+});
+}
+/* Atualiza chips/segmentados do mesmo grupo sem reconstruir a tela. */
+function marcarGrupo(btn) {
+var grupoNome = btn.getAttribute("data-chip") || btn.getAttribute("data-seg");
+var pai = btn.parentNode;
+if (!grupoNome || !pai) return;
+[].forEach.call(pai.querySelectorAll("[data-chip], [data-seg]"), function (b) {
+if ((b.getAttribute("data-chip") || b.getAttribute("data-seg")) === grupoNome) {
+b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+}
+});
+}
+
 function onClick(ev) {
 var t = ev.target;
 if (!t || !t.closest) return;
@@ -2680,17 +2918,26 @@ if (tab) { if (tab !== currentTab || btn.getAttribute("role") === "tab") showTab
 var act = btn.getAttribute("data-action");
 if (act) { try { handleAction(act, btn); } catch (e) { diagErrors.push("Ação " + act + ": " + e.message); toast("Não foi possível concluir. " + e.message, "error"); } return; }
 var sw = btn.getAttribute("data-sw");
+/* Chips e segmentados que vivem dentro de diálogo não devem re-renderizar a aba:
+   o render destrói o conteúdo do diálogo aberto e o clique se perde. */
+var dentroDeDialogo = !!btn.closest("dialog");
 if (sw) {
 SW[sw] = btn.getAttribute("data-val");
 if (sw === "plano") RET.plano = btn.getAttribute("data-val") === "Sim";
 if (sw === "tp-check") { var sel = document.getElementById("tp-tpl"); if (sel) sel.disabled = SW[sw] !== "Sim"; }
-if (sw === "pn-aso" || sw === "pn-nr33" || sw === "pn-nr35") { var pn = RET.pessoaNova; if (pn) pn[sw.replace("pn-", "").replace("nr33", "nr33").replace("nr35", "nr35")] = SW[sw]; }
-renderAllSafe();
+if (sw === "pn-aso" || sw === "pn-nr33" || sw === "pn-nr35") { var pn = RET.pessoaNova; if (pn) pn[sw.replace("pn-", "")] = SW[sw]; }
+if (sw === "pe-aso" || sw === "pe-nr33" || sw === "pe-nr35") { PE_FORM[sw.replace("pe-", "")] = SW[sw]; }
+/* Nao re-renderizar em clique de Sim/Nao: o re-render apagaria o que a pessoa
+   ja digitou nos campos de texto. So atualiza o visual e trata os casos que
+   dependem do valor (habilitar template de checklist). */
+marcarSwitch(btn);
+if (sw === "tp-check") { var sel = document.getElementById("tp-tpl"); if (sel) { sel.disabled = SW[sw] !== "Sim"; if (SW[sw] !== "Sim") sel.value = ""; } }
 return;
 }
 var seg = btn.getAttribute("data-seg");
 if (seg) {
 var val = btn.getAttribute("data-val");
+if (dentroDeDialogo) { marcarGrupo(btn); return; }
 if (seg === "chk") { RET.checks[btn.getAttribute("data-id")] = val; }
 if (seg === "devchk") { DEV.checks[btn.getAttribute("data-id")] = val; }
 if (seg === "estado") { DEV.estado = val; }
@@ -2750,7 +2997,7 @@ else if (t.id === "pn-nome") { if (RET.pessoaNova) RET.pessoaNova.nome = t.value
 else if (t.id === "pn-area") { if (RET.pessoaNova) RET.pessoaNova.area = t.value; }
 else if (t.id === "pn-turno") { if (RET.pessoaNova) RET.pessoaNova.turno = t.value; }
 else if (t.id === "pn-func") { if (RET.pessoaNova) RET.pessoaNova.nr33Funcao = t.value; }
-else if (t.id === "eq-tipo") { CAD.eqDraft = Object.assign({}, CAD.eqDraft || {}, { tipo: t.value }); renderTab("cadastrar"); }
+else if (t.id === "eq-tipo") { CAD.eqDraft = Object.assign({}, CAD.eqDraft || {}, { tipo: t.value }); sincronizaEquipForm(); }
 }
 function onChange(ev) {
 var t = ev.target; if (!t) return;
@@ -2762,6 +3009,7 @@ t.value = "";
 }
 if (t.id === "file-csv" && t.files && t.files.length) { importCsvFiles(t.files); t.value = ""; }
 if (t.id === "eq-tag") { CAD.eqDraft = Object.assign({}, CAD.eqDraft || {}, { tag: t.value }); }
+if (t.id === "pe-func") { PE_FORM.nr33Funcao = t.value; }
 }
 
 /* ============ INICIALIZAÇÃO EM ETAPAS ============ */
@@ -2785,7 +3033,7 @@ var dl = document.getElementById("dlg-lib"); if (dl) dl.addEventListener("cancel
 }
 function stepIdent() {
 var ident = document.getElementById("ident-strip");
-if (ident) ident.textContent = "Controle de Equipamentos · v6.0 · build 01/12/2026 · esquema 7";
+if (ident) ident.textContent = "Controle de Equipamentos · v6.1 · build 02/12/2026 · esquema 7";
 }
 function stepOpeningNotice() {
 if (!window.__noticed) { window.__noticed = true; toast("Versão 6.0 carregada", "success"); }
