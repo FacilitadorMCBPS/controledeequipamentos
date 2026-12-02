@@ -1,5 +1,3 @@
-equip/sw.js
-
 /* Service Worker — Controle de Equipamentos */
 const VERSAO = 'equip-v6';
 const CASCO = [
