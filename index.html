@@ -1755,9 +1755,13 @@ S.pessoas.forEach(function (p) { if (p.ativo !== false) { var g = gatePessoa(p);
 var lastMov = S.movimentacoes.slice(0, 8);
 var html = '';
 html += '<div class="card hi"><div class="row" style="justify-content:space-between"><div><span class="pill info">Primeira tela do turno</span><h2 style="margin-top:6px">Início · Controle de Equipamentos</h2><p class="sub">Retiradas, devoluções e bloqueios do dia, calculados dos dados reais.</p></div><div class="nofl"><span class="pill ' + (bloqs.length ? "bad" : "ok") + '">' + bloqs.length + ' bloqueio(s) ativo(s)</span></div></div></div>';
-html += '<div class="card"><h3>Implantação — primeiros passos</h3><p class="sub">Progresso automático: ' + done + ' de ' + steps.length + ' concluídos.</p><div class="progress"><div style="width:' + pct + '%"></div></div><div class="hr"></div>';
-html += steps.map(function (s) { return '<div style="padding:6px 0;font-size:14px">' + (s.ok ? '<span class="pill ok">✓</span>' : '<span class="pill">○</span>') + ' ' + esc(s.t) + '</div>'; }).join("");
+/* Cartão de implantação: some sozinho quando os 5 passos estão concluídos.
+   Enquanto houver pendência, lista só o que falta. */
+if (done < steps.length && !S.meta.passosOcultos) {
+html += '<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Primeiros passos</h3><button class="btn-x nofl" type="button" data-action="ocultar-passos">Ocultar</button></div><p class="sub">Progresso automático: ' + done + ' de ' + steps.length + ' concluídos.</p><div class="progress"><div style="width:' + pct + '%"></div></div><div class="hr"></div>';
+html += steps.filter(function (x) { return !x.ok; }).map(function (x) { return '<div style="padding:6px 0;font-size:14px"><span class="pill">○</span> ' + esc(x.t) + '</div>'; }).join("");
 html += '</div>';
+}
 html += '<div class="grid">';
 html += kpiCard(disp, "Disponíveis", "equipamentos prontos para retirada");
 html += kpiCard(quar, "Em quarentena", "bloqueados por não conformidade");
@@ -2728,6 +2732,10 @@ case "import-json-pick": { var fi = document.getElementById("file-backup"); if (
 case "export-csv": exportCsvAll(); audit("exportação de planilhas", "sistema", "", "9 CSVs gerados", null, null); saveState(); toast("Nove planilhas exportadas.", "success"); break;
 case "import-csv-pick": { var fc = document.getElementById("file-csv"); if (fc) fc.click(); break; }
 case "csv-model": csvModel(); toast("Modelos vazios baixados.", "success"); break;
+case "ocultar-passos":
+S.meta.passosOcultos = true; saveState(); renderTab("inicio");
+toast("Primeiros passos ocultados.", "success");
+break;
 case "sync-salvar": {
 var elu = document.getElementById("sync-url");
 var val = (elu && elu.value || "").trim();
