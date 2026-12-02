@@ -1268,6 +1268,32 @@ catch (e) { setMemMode(); }
 }
 
 /* ============ ESTADO ============ */
+/* Cores de lacre por mês — procedimento COR-BS-PG-8002 (Trabalho em Altura).
+   O lacre só é aplicado depois de aprovado no check list formal do mês. */
+var LACRES = [
+{ mes: 1, nome: "Janeiro", cor: "Branco", hex: "#FFFFFF", borda: "#94a3b8" },
+{ mes: 2, nome: "Fevereiro", cor: "Preto", hex: "#111111", borda: "#111111" },
+{ mes: 3, nome: "Março", cor: "Roxo", hex: "#7C3AED", borda: "#7C3AED" },
+{ mes: 4, nome: "Abril", cor: "Verde", hex: "#1E7B4F", borda: "#1E7B4F" },
+{ mes: 5, nome: "Maio", cor: "Laranja", hex: "#F97316", borda: "#F97316" },
+{ mes: 6, nome: "Junho", cor: "Cinza", hex: "#9CA3AF", borda: "#9CA3AF" },
+{ mes: 7, nome: "Julho", cor: "Marrom", hex: "#7C4A21", borda: "#7C4A21" },
+{ mes: 8, nome: "Agosto", cor: "Verde-claro", hex: "#84CC16", borda: "#84CC16" },
+{ mes: 9, nome: "Setembro", cor: "Amarelo", hex: "#FACC15", borda: "#CA8A04" },
+{ mes: 10, nome: "Outubro", cor: "Rosa", hex: "#EC4899", borda: "#EC4899" },
+{ mes: 11, nome: "Novembro", cor: "Azul", hex: "#1D4ED8", borda: "#1D4ED8" },
+{ mes: 12, nome: "Dezembro", cor: "Vermelho", hex: "#DC2626", borda: "#DC2626" }
+];
+function lacreDoMes(m) {
+/* m = 1..12; sem argumento, usa o mês corrente */
+var mes = m || (new Date().getMonth() + 1);
+return LACRES[mes - 1] || LACRES[0];
+}
+/* Equipamento de trabalho em altura: cinto, talabarte e trava-quedas */
+function exigeLacre(eq) {
+return categoriaDoEquip(eq) === "Trabalho em altura NR-35";
+}
+
 var DOMAIN = {
 turnos: ["1º Turno", "2º Turno", "3º Turno"],
 areas: ["Operação", "Elétrica", "Manutenção"],
@@ -1598,7 +1624,8 @@ if (!calOk) fails.push(calValid ? "Calibração vencida em " + calValid : "Calib
 rows.push({ label: "Calibração", val: "não se aplica a este tipo", ok: true });
 }
 
-/* 3. Inspeção periódica — NR-33 / NR-35 */
+/* 3. Inspeção periódica — NR-33 / NR-35
+   NR-35 tem inspeção MENSAL (COR-BS-PG-8002); medidor de gás é inspeção de uso. */
 var per = isGasNeeded(eq) ? 30 : 90;
 if (exigeInspecao(eq)) {
 var insp = eq.ultima_inspecao || "";
@@ -1608,6 +1635,22 @@ rows.push({ label: "Última inspeção", val: (insp || "sem registro") + " · pe
 if (!inspOk) fails.push(insp ? "Inspeção fora da periodicidade de " + per + " dias (" + dias + " dias)" : "Inspeção nunca registrada");
 } else {
 rows.push({ label: "Última inspeção", val: "não se aplica a este tipo", ok: true });
+}
+
+/* 3b. Lacre do mês — só trabalho em altura, conforme COR-BS-PG-8002.
+   O lacre só pode ser do mês corrente: lacre de mês passado significa
+   que a inspeção mensal não foi feita. */
+if (exigeLacre(eq)) {
+var lm = lacreDoMes();
+var lacreEq = eq.lacre || {};
+var mesRef = String(nowStr()).slice(0, 7);
+var lacreOk = lacreEq.mes === mesRef && !!lacreEq.inspecao_em;
+rows.push({
+label: "Lacre do mês (" + lm.nome + ")",
+val: lacreOk ? lm.cor + " · aplicado em " + lacreEq.inspecao_em : "sem lacre de " + lm.cor + " este mês",
+ok: lacreOk
+});
+if (!lacreOk) fails.push("Lacre " + lm.cor + " (" + lm.nome + ") não aplicado — inspeção mensal pendente");
 }
 
 /* 4. Situação do item */
@@ -1754,7 +1797,18 @@ S.equipamentos.forEach(function (e) { if (e.status === "Quarentena") bloqs.push(
 S.pessoas.forEach(function (p) { if (p.ativo !== false) { var g = gatePessoa(p); if (!g.ok) bloqs.push({ tipo: "Pessoa bloqueada", txt: p.nome + " · " + g.fails.join(", "), go: "consultar" }); } });
 var lastMov = S.movimentacoes.slice(0, 8);
 var html = '';
-html += '<div class="card hi"><div class="row" style="justify-content:space-between"><div><span class="pill info">Primeira tela do turno</span><h2 style="margin-top:6px">Início · Controle de Equipamentos</h2><p class="sub">Retiradas, devoluções e bloqueios do dia, calculados dos dados reais.</p></div><div class="nofl"><span class="pill ' + (bloqs.length ? "bad" : "ok") + '">' + bloqs.length + ' bloqueio(s) ativo(s)</span></div></div></div>';
+var lmIni = lacreDoMes();
+var mesIni = String(nowStr()).slice(0, 7);
+var nr35Ini = S.equipamentos.filter(function (e) { return exigeLacre(e); });
+var faltaLacre = nr35Ini.filter(function (e) { return !(e.lacre && e.lacre.mes === mesIni); }).length;
+html += '<div class="card hi"><div class="row" style="justify-content:space-between"><div><span class="pill info">Primeira tela do turno</span><h2 style="margin-top:6px">Início · Controle de Equipamentos</h2><p class="sub">Retiradas, devoluções e bloqueios do dia, calculados dos dados reais.</p></div><div class="nofl"><span class="pill ' + (bloqs.length ? "bad" : "ok") + '">' + bloqs.length + ' bloqueio(s) ativo(s)</span></div></div>';
+if (nr35Ini.length) {
+html += '<div style="display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 14px;border-radius:10px;background:' + (faltaLacre ? "#fdf3e3" : "#e7f5ee") + '">'
++ '<span style="width:20px;height:20px;border-radius:50%;background:' + lmIni.hex + ';border:1.5px solid ' + lmIni.borda + ';flex:0 0 20px"></span>'
++ '<span style="font-size:14px;color:' + (faltaLacre ? "#8a5a00" : "#1E7B4F") + ';font-weight:600">Lacre de ' + esc(lmIni.nome) + ': ' + esc(lmIni.cor) + ' · '
++ (faltaLacre ? (faltaLacre + ' item(ns) sem lacre este mês') : 'todos os itens de altura lacrados') + '</span></div>';
+}
+html += '</div>';
 /* Cartão de implantação: some sozinho quando os 5 passos estão concluídos.
    Enquanto houver pendência, lista só o que falta. */
 if (done < steps.length && !S.meta.passosOcultos) {
@@ -1840,6 +1894,13 @@ g.rows.forEach(function (r) { h += '<div class="line"><span>' + esc(r.label) + '
 if (!g.ok) h += '<div class="why">Motivo: ' + esc(g.fails.join("; ")) + '</div>';
 if (isGasNeeded(eq) && !(eq.bump && dataValida(addHours(eq.bump.data_hora, 24)))) {
 h += '<div style="margin-top:8px"><button class="btn-x primary" type="button" data-action="bump-reg" data-tag="' + esc(eq.tag) + '">Registrar bump test agora (validade 24 h)</button></div>';
+}
+if (exigeLacre(eq)) {
+var lm1 = lacreDoMes();
+var feito = eq.lacre && eq.lacre.mes === String(nowStr()).slice(0, 7);
+h += '<div style="margin-top:8px"><button class="btn-x ' + (feito ? "" : "primary") + '" type="button" data-action="lacre-reg" data-tag="' + esc(eq.tag) + '">'
++ (feito ? "Lacre " + lm1.cor + " já aplicado em " + eq.lacre.inspecao_em : "Registrar inspeção mensal e lacre " + lm1.cor)
++ '</button></div>';
 }
 h += '</div>';
 }
@@ -2280,7 +2341,35 @@ var pct = total ? Math.round(conf / total * 100) : 0;
 rows.push({ a: a, t: t, pct: pct, n: cks.length });
 });
 });
-var h = '<div class="card"><h2>Conformidade</h2><p class="sub">Aderência ao checklist por Área/Setor e turno, calculada dos dados.</p>';
+var lm = lacreDoMes();
+var mesRef = String(nowStr()).slice(0, 7);
+var nr35 = S.equipamentos.filter(function (e) { return exigeLacre(e); });
+var lacrados = nr35.filter(function (e) { return e.lacre && e.lacre.mes === mesRef; });
+var pendentes = nr35.filter(function (e) { return !(e.lacre && e.lacre.mes === mesRef); });
+var pctLacre = nr35.length ? Math.round(lacrados.length / nr35.length * 100) : 0;
+
+var h = '<div class="card hi"><h2>Conformidade</h2><p class="sub">Aderência ao checklist e situação da inspeção mensal de trabalho em altura (COR-BS-PG-8002).</p></div>';
+
+/* Painel do lacre do mês */
+h += '<div class="card"><h3 style="display:flex;align-items:center;gap:10px">Lacre de ' + esc(lm.nome)
++ '<span style="display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:#334155">'
++ '<span style="width:18px;height:18px;border-radius:50%;background:' + lm.hex + ';border:1.5px solid ' + lm.borda + ';display:inline-block"></span>'
++ esc(lm.cor) + '</span></h3>';
+h += '<p class="sub">Todo cinto, talabarte e trava-quedas precisa do lacre do mês após o check list. A cor muda a cada mês.</p>';
+h += '<div class="grid">' + kpiCard(lacrados.length, "Lacrados em " + lm.nome, "com inspeção do mês") + kpiCard(pendentes.length, "Pendentes", "sem lacre " + lm.cor) + kpiCard(pctLacre + "%", "Concluído", "do trabalho em altura") + '</div>';
+if (pendentes.length) {
+h += '<div style="margin-top:12px"><span class="hint" style="font-weight:600">Falta lacrar:</span><div class="chips" style="margin-top:6px">' + pendentes.map(function (e) { return '<span class="chip" style="min-height:36px;padding:6px 12px;font-size:13px">' + esc(e.tag) + '</span>'; }).join("") + '</div></div>';
+}
+h += '<p class="legal" style="margin-top:10px">Documentos entregues à área de segurança até o dia 15 de cada mês.</p></div>';
+
+/* Calendário de lacres */
+h += '<div class="card"><h3>Cor do lacre em cada mês</h3><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:8px">'
++ LACRES.map(function (l) {
+var atual = l.mes === (new Date().getMonth() + 1);
+return '<div style="display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:9px;border:1px solid ' + (atual ? "var(--action)" : "var(--g2)") + ';background:' + (atual ? "#eef4fb" : "#fff") + '">'
++ '<span style="width:16px;height:16px;border-radius:50%;background:' + l.hex + ';border:1.5px solid ' + l.borda + ';flex:0 0 16px"></span>'
++ '<span style="font-size:13px;' + (atual ? "font-weight:700;color:var(--action)" : "color:#475569") + '">' + esc(l.nome) + '</span></div>';
+}).join("") + '</div></div>';
 h += '<div style="overflow-x:auto"><table class="tb"><thead><tr><th>Área/Setor</th><th>Turno</th><th>Checklists</th><th>Aderência</th></tr></thead><tbody>' + rows.map(function (r) { return '<tr><td>' + esc(r.a) + '</td><td>' + esc(r.t) + '</td><td>' + r.n + '</td><td class="bar-cell"><div class="bar"><span style="width:' + r.pct + '%"></span></div> ' + r.pct + '%</td></tr>'; }).join("") + '</tbody></table></div></div>';
 var bumps = S.equipamentos.filter(function (e) { return isGasNeeded(e) && e.bump; }).length;
 var cal = S.equipamentos.filter(function (e) { return e.calib_validade && daysBetween(todayStr(), e.calib_validade) <= 30 && e.calib_validade >= todayStr(); }).length;
@@ -2614,6 +2703,7 @@ function importarPlanilha(XLSX, wb, nomeArquivo) {
         prazo_dias: numeroValor(o.prazo_dias, 7), status: o.status || 'Disponível',
         calib_numero: o.calib_numero || '', calib_laboratorio: o.calib_laboratorio || '',
         calib_validade: o.calib_validade || '', ultima_inspecao: o.ultima_inspecao || '',
+        lacre: (o.lacre_mes || o.lacre_cor) ? { mes: o.lacre_mes || '', cor: o.lacre_cor || '', nome: (LACRES[(parseInt(String(o.lacre_mes || '').slice(5, 7), 10) || 1) - 1] || {}).nome || '', inspecao_em: o.lacre_em || '', inspetor: 'planilha' } : (alvo && alvo.lacre) || null,
         observacoes: o.observacoes || '',
         atualizado_em: nowStr(), atualizado_por: opEmail() || 'importação'
       };
@@ -2931,7 +3021,7 @@ downloadBlob("backup-controle-epi-" + stamp() + ".json", new Blob([txt], { type:
 saveState();
 }
 var CSV_SPEC = {
-cr_equipamento: ["tag","tipo","descricao","modelo","fabricante","serie","ca","lote","data_fabricacao","fornecedor","prazo_dias","status","calib_numero","calib_laboratorio","calib_validade","ultima_inspecao","observacoes","criado_em","criado_por","atualizado_em","atualizado_por"],
+cr_equipamento: ["tag","tipo","descricao","modelo","fabricante","serie","ca","lote","data_fabricacao","fornecedor","prazo_dias","status","calib_numero","calib_laboratorio","calib_validade","ultima_inspecao","lacre_mes","lacre_cor","lacre_em","observacoes","criado_em","criado_por","atualizado_em","atualizado_por"],
 cr_pessoa: ["email","nome","area_setor","turno","aso","nr33_funcao","nr33_treinamento","nr35_treinamento","ativo","origem","criado_em","criado_por","atualizado_em","atualizado_por"],
 cr_movimentacao: ["id","operacao","tag","pessoa_email","data_hora","prazo_devolucao","data_devolucao","resultado","destinacao","operador_email","observacoes"],
 cr_checklist_execucao: ["id","movimentacao_id","template","versao","tag","data_hora","conformes","nao_conformes","nao_aplicaveis","obrigatorios_pendentes","operador_email"],
@@ -2948,7 +3038,7 @@ if (s.indexOf(";") > -1 || s.indexOf('"') > -1 || s.indexOf("\n") > -1) return '
 return s;
 }
 function rowsFor(tbl) {
-if (tbl === "cr_equipamento") return S.equipamentos.map(function (e) { return { tag: e.tag, tipo: e.tipo, descricao: e.descricao, modelo: e.modelo, fabricante: e.fabricante, serie: e.serie, ca: e.ca, lote: e.lote, data_fabricacao: e.data_fabricacao, fornecedor: e.fornecedor, prazo_dias: e.prazo_dias, status: e.status, calib_numero: e.calib_numero, calib_laboratorio: e.calib_laboratorio, calib_validade: e.calib_validade, ultima_inspecao: e.ultima_inspecao, observacoes: e.observacoes, criado_em: e.criado_em, criado_por: e.criado_por, atualizado_em: e.atualizado_em, atualizado_por: e.atualizado_por }; });
+if (tbl === "cr_equipamento") return S.equipamentos.map(function (e) { return { tag: e.tag, tipo: e.tipo, descricao: e.descricao, modelo: e.modelo, fabricante: e.fabricante, serie: e.serie, ca: e.ca, lote: e.lote, data_fabricacao: e.data_fabricacao, fornecedor: e.fornecedor, prazo_dias: e.prazo_dias, status: e.status, calib_numero: e.calib_numero, calib_laboratorio: e.calib_laboratorio, calib_validade: e.calib_validade, ultima_inspecao: e.ultima_inspecao, lacre_mes: (e.lacre && e.lacre.mes) || "", lacre_cor: (e.lacre && e.lacre.cor) || "", lacre_em: (e.lacre && e.lacre.inspecao_em) || "", observacoes: e.observacoes, criado_em: e.criado_em, criado_por: e.criado_por, atualizado_em: e.atualizado_em, atualizado_por: e.atualizado_por }; });
 if (tbl === "cr_pessoa") return S.pessoas.map(function (p) { return { email: p.email, nome: p.nome, area_setor: p.area, turno: p.turno, aso: p.aso, nr33_funcao: p.nr33Funcao, nr33_treinamento: p.nr33, nr35_treinamento: p.nr35, ativo: p.ativo === false ? "Não" : "Sim", origem: p.origem, criado_em: p.criado_em, criado_por: p.criado_por, atualizado_em: p.atualizado_em, atualizado_por: p.atualizado_por }; });
 if (tbl === "cr_movimentacao") return S.movimentacoes.map(function (m) { return { id: m.id, operacao: m.operacao, tag: m.tag, pessoa_email: m.pessoa_email, data_hora: m.data_hora, prazo_devolucao: m.prazo_devolucao, data_devolucao: m.data_devolucao, resultado: m.resultado, destinacao: m.destinacao, operador_email: m.operador_email, observacoes: m.observacoes }; });
 if (tbl === "cr_checklist_execucao") return S.checklistsExecutados.map(function (c) { return { id: c.id, movimentacao_id: c.movimentacao_id, template: c.template, versao: c.versao, tag: c.tag, data_hora: c.data_hora, conformes: c.conformes, nao_conformes: c.nao_conformes, nao_aplicaveis: c.nao_aplicaveis, obrigatorios_pendentes: c.obrigatorios_pendentes, operador_email: c.operador_email }; });
@@ -3150,6 +3240,18 @@ if (canAdvance()) { RET.step = Math.min(5, RET.step + 1); renderTab("retirar"); 
 break;
 case "ret-back":
 RET.step = Math.max(1, RET.step - 1); renderTab("retirar"); break;
+case "lacre-reg": {
+var eql = findEq(d.tag);
+if (!eql) break;
+var lmL = lacreDoMes();
+askAudit("Registrar inspeção mensal", "Confirma a inspeção mensal de " + d.tag + " e aplica o lacre " + lmL.cor + " de " + lmL.nome + " (COR-BS-PG-8002).", true, function (quem) {
+eql.ultima_inspecao = todayStr();
+eql.lacre = { mes: String(nowStr()).slice(0, 7), cor: lmL.cor, nome: lmL.nome, inspecao_em: nowStr(), inspetor: quem || opEmail() };
+eql.atualizado_em = nowStr(); eql.atualizado_por = quem || opEmail();
+audit("inspeção mensal + lacre", "equipamento", eql.tag, "Lacre " + lmL.cor + " (" + lmL.nome + ") aplicado após check list", null, eql.lacre);
+});
+break;
+}
 case "bump-reg": {
 var eqb = findEq(d.tag);
 if (!eqb) break;
