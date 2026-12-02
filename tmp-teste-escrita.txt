@@ -1,4 +1,0 @@
-{
- "_epidemia": "ver script local",
- "placeholder": true
-}
