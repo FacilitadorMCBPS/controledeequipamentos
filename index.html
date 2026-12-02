@@ -1310,7 +1310,7 @@ templates: ["NR-33 detector multigás", "NR-35 cinto e talabarte", "NR-35 trava-
 function emptyState() {
 return {
 equipamentos: [], pessoas: [], tipos: [],
-listasApoio: { espacos: [], pets: [], ancoragens: [], atividades: [] },
+listasApoio: { espacos: [], PTPS: [], ancoragens: [], atividades: [] },
 movimentacoes: [], checklistsExecutados: [], respostas: [], naoConformidades: [],
 liberacoes: [], auditoria: [], filaSincronizacao: [], roteiro: {}, contextosUso: [],
 meta: { ultimoBackup: null, ultimoSalvamento: null, operador: "", sessaoEmail: "", sheetsUrl: "", ultimaSync: "", ultimaSyncStatus: "" },
@@ -1332,7 +1332,7 @@ return [
 ];
 }
 function seedListas() {
-return { espacos: [], pets: [], ancoragens: [], atividades: DOMAIN.atividades.slice() };
+return { espacos: [], ptps: [], ancoragens: [], atividades: DOMAIN.atividades.slice() };
 }
 
 function loadState() {
@@ -1837,16 +1837,15 @@ html += '<div class="grid" style="margin-top:4px"><button class="bigbtn" type="b
 html += '<div class="grid" style="margin-top:16px"><div class="card"><h3>Backup e importação</h3><p class="sub">Exporte o arquivo JSON completo ou importe um backup existente.</p><div class="row"><button class="btn-x primary" type="button" data-action="export-xlsx">Baixar planilha única (.xlsx)</button><button class="btn-x" type="button" data-action="import-xlsx-pick">Importar planilha ou backup</button></div><p class="legal" style="margin-top:6px">Uma planilha com todas as abas: serve para conferir, arquivar e reimportar.</p></div>';
 html += '<div class="card"><h3>Fechamento de turno</h3><p class="sub">Resumo do turno e execução com senha e auditoria.</p><div class="row"><span class="pill info">' + S.movimentacoes.length + ' movimentações</span><span class="pill">' + S.naoConformidades.length + ' não conformidades</span></div><div class="hr"></div><button class="btn-x green" type="button" data-action="fechamento">Executar fechamento de turno</button></div></div>';
 html += '<input type="file" id="file-import" accept=".xlsx,.xls,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json" hidden><input type="file" id="file-backup" accept=".json,application/json" hidden><input type="file" id="file-csv" accept=".csv,text/csv" multiple hidden>';
-html += '<p class="legal" style="margin-top:12px">Identifique o operador na primeira ação auditada. A senha roda no navegador e é visível no código-fonte; funciona como barreira de procedimento e rastro de autoria, não como segurança criptográfica.</p>';
 v.innerHTML = html;
 };
 function kpiCard(v, l, c) { return '<div class="kpi"><div class="v">' + v + '</div><div class="l">' + esc(l) + '</div><div class="c">' + esc(c) + '</div></div>'; }
 
 /* ============ RETIRAR ============ */
-var RET = { step: 1, eq: "", pessoa: "", pessoaNova: null, checks: {}, medidas: {}, obs: {}, contexto: {}, plano: false, altFaixa: "", tipoTrab: "", ancoragem: "", arpt: "", pet: "", espaco: "", supervisor: "", vigia: "", atividade: "" };
+var RET = { step: 1, eq: "", pessoa: "", pessoaNova: null, checks: {}, medidas: {}, obs: {}, contexto: {}, plano: false, altFaixa: "", tipoTrab: "", ancoragem: "", arpt: "", ptp: "", espaco: "", supervisor: "", vigia: "", atividade: "" };
 var RET_SEARCH = { eq: "", pe: "" };
 
-function resetRet() { RET = { step: 1, eq: "", pessoa: "", pessoaNova: null, checks: {}, medidas: {}, obs: {}, contexto: {}, plano: false, altFaixa: "", tipoTrab: "", ancoragem: "", arpt: "", pet: "", espaco: "", supervisor: "", vigia: "", atividade: "" }; }
+function resetRet() { RET = { step: 1, eq: "", pessoa: "", pessoaNova: null, checks: {}, medidas: {}, obs: {}, contexto: {}, plano: false, altFaixa: "", tipoTrab: "", ancoragem: "", arpt: "", ptp: "", espaco: "", supervisor: "", vigia: "", atividade: "" }; }
 
 RENDERERS.retirar = function (v) {
 var steps = ["1 Equipamento", "2 Colaborador", "3 Checklist", "4 Contexto", "5 Confirmar"];
@@ -1883,7 +1882,6 @@ var h = '<div class="card"><h3>Passo 1 · Equipamento</h3><p class="sub">Pesquis
 h += '<div class="row"><div class="field" style="flex:2"><label for="ret-eq-search">Pesquisar equipamento</label><input class="inp" id="ret-eq-search" type="search" placeholder="Ex.: EPI-0001 ou multigás" value="' + esc(RET_SEARCH.eq) + '"></div>';
 h += '<div class="field" style="flex:2"><label for="ret-eq">Equipamento</label><select class="inp" id="ret-eq"><option value="">Selecione um equipamento</option>' + eqOptions(RET_SEARCH.eq) + '</select></div>';
 h += '<div class="field nofl" style="align-self:flex-end"><button class="btn-x" type="button" data-action="scan-qr">Escanear QR</button></div></div>';
-h += '<span class="hint" style="font-size:12px;color:#64748b">Leitor simulado: a folha de leitura permite tocar o código.</span>';
 if (!S.equipamentos.length) h += '<div class="empty" style="margin-top:12px">Nenhum equipamento cadastrado. Cadastre em Cadastrar › Equipamentos.</div>';
 if (RET.eq) {
 var eq = findEq(RET.eq);
@@ -1993,11 +1991,11 @@ return h;
 function stepContexto() {
 var eq = findEq(RET.eq); if (!eq) return '<div class="card"><h3>Passo 4 · Contexto</h3><div class="empty">Selecione um equipamento no passo 1.</div></div>';
 var h = '<div class="card"><h3>Passo 4 · Contexto de uso</h3><p class="sub">Tudo por seleção. Campos obrigatórios conforme a categoria do tipo.</p>';
-var pets = S.listasApoio.pets, espacos = S.listasApoio.espacos, anc = S.listasApoio.ancoragens, atv = S.listasApoio.atividades;
+var ptps = S.listasApoio.ptps, espacos = S.listasApoio.espacos, anc = S.listasApoio.ancoragens, atv = S.listasApoio.atividades;
 var sup = S.pessoas.filter(function (p) { return p.nr33Funcao === "Supervisor de entrada"; });
 var vig = S.pessoas.filter(function (p) { return p.nr33Funcao === "Vigia"; });
 if (isNR33(eq)) {
-h += lista("PET aberta", "ctx-pet", RET.pet, pets.map(function (x) { return x.nome; }), "Cadastre PET em Cadastrar › Listas de apoio.");
+h += lista("PTP aberta", "ctx-ptp", RET.ptp, ptp.map(function (x) { return x.nome; }), "Cadastre PTP em Cadastrar › Listas de apoio.");
 h += lista("Espaço confinado", "ctx-espaco", RET.espaco, espacos.map(function (x) { return x.nome; }), "Cadastre espaços em Cadastrar › Listas de apoio.");
 h += lista("Supervisor de entrada", "ctx-sup", RET.supervisor, sup.map(function (x) { return x.email; }), "Nenhum supervisor cadastrado com função correspondente.");
 h += lista("Vigia", "ctx-vig", RET.vigia, vig.map(function (x) { return x.email; }), "Nenhum vigia cadastrado com função correspondente.");
@@ -2054,7 +2052,7 @@ return its.every(function (x) { return !!RET.checks[x.i.id]; }) && (CHECKLISTS["
 }
 if (RET.step === 4) {
 var eq4 = findEq(RET.eq); if (!eq4) return false;
-if (isNR33(eq4)) return !!RET.pet && !!RET.espaco && !!RET.supervisor && !!RET.vigia && !!RET.atividade && RET.plano === true;
+if (isNR33(eq4)) return !!RET.ptp && !!RET.espaco && !!RET.supervisor && !!RET.vigia && !!RET.atividade && RET.plano === true;
 if (isNR35(eq4)) return !!RET.tipoTrab && !!RET.altFaixa && !!RET.ancoragem && !!RET.arpt;
 return true;
 }
@@ -2077,7 +2075,7 @@ S.checklistsExecutados.unshift(exec);
 its.forEach(function (x) { S.respostas.unshift({ execucao_id: exec.id, item_id: x.i.id, bloco: x.b, resultado: RET.checks[x.i.id] || "", valor_medido: RET.medidas[x.i.id] || "", unidade: "", evidencia: "foto", observacao: RET.obs[x.i.id] || "" }); });
 }
 S.respostas = S.respostas.slice(0, 2000);
-var ctx = { movimentacao_id: id, pet: RET.pet, espaco: RET.espaco, supervisor_email: RET.supervisor, vigia_email: RET.vigia, atividade: RET.atividade, plano_resgate: RET.plano ? "Sim" : "Não", tipo_trabalho: RET.tipoTrab, altura_faixa: RET.altFaixa, ancoragem: RET.ancoragem, ar_pt: RET.arpt };
+var ctx = { movimentacao_id: id, ptp: RET.ptp, espaco: RET.espaco, supervisor_email: RET.supervisor, vigia_email: RET.vigia, atividade: RET.atividade, plano_resgate: RET.plano ? "Sim" : "Não", tipo_trabalho: RET.tipoTrab, altura_faixa: RET.altFaixa, ancoragem: RET.ancoragem, ar_pt: RET.arpt };
 S.contextosUso = S.contextosUso || []; S.contextosUso.unshift(ctx);
 S.filaSincronizacao.push({ id: id, tipo: "movimentação", ts: nowStr() });
 audit("retirada", "movimentação", id, "Retirada de " + eq.tag + " por " + p.nome, null, { tag: eq.tag, pessoa: p.email });
@@ -2314,10 +2312,10 @@ return h;
 }
 function cadListas() {
 var L = S.listasApoio;
-var h = '<div class="card"><h3>Listas de apoio</h3><p class="sub">Espaços confinados, PET, pontos de ancoragem e atividades. Edição com senha.</p>';
-h += '<div class="row"><div class="field"><label for="ls-tipo">Lista</label><select class="inp" id="ls-tipo"><option value="espacos">Espaços confinados</option><option value="pets">PET abertas</option><option value="ancoragens">Pontos de ancoragem</option><option value="atividades">Atividades</option></select></div><div class="field"><label for="ls-nome">Novo item</label><input class="inp" id="ls-nome" placeholder="Ex.: Tanque de água bruta 2"></div></div>';
+var h = '<div class="card"><h3>Listas de apoio</h3><p class="sub">Espaços confinados, PTP, pontos de ancoragem e atividades. Edição com senha.</p>';
+h += '<div class="row"><div class="field"><label for="ls-tipo">Lista</label><select class="inp" id="ls-tipo"><option value="espacos">Espaços confinados</option><option value="ptps">PTP abertas</option><option value="ancoragens">Pontos de ancoragem</option><option value="atividades">Atividades</option></select></div><div class="field"><label for="ls-nome">Novo item</label><input class="inp" id="ls-nome" placeholder="Ex.: Tanque de água bruta 2"></div></div>';
 h += '<div class="row"><button class="btn-x primary" type="button" data-action="ls-add-auth">Adicionar item</button></div></div>';
-[["Espaços confinados", "espacos"], ["PET abertas", "pets"], ["Pontos de ancoragem", "ancoragens"], ["Atividades", "atividades"]].forEach(function (p) {
+[["Espaços confinados", "espacos"], ["PTP abertas", "ptps"], ["Pontos de ancoragem", "ancoragens"], ["Atividades", "atividades"]].forEach(function (p) {
 h += '<div class="card"><h3>' + p[0] + '</h3>';
 var arr = L[p[1]] || [];
 if (!arr.length) h += vazioTxt("Nenhum item cadastrado nesta lista.");
@@ -2408,8 +2406,6 @@ h += '<div class="grid" style="margin-top:10px">' + kpi2("Pendentes na fila", St
 h += '<p class="legal" style="margin-top:8px">Se ficar sem sinal, o registro continua no aparelho e vai na próxima sincronização. Nunca perca um registro por falta de rede.</p></div>';
 h += '<div class="card"><h3>Integridade do registro</h3><p class="sub">Confere contagens e campos obrigatórios.</p><button class="btn-x" type="button" data-action="integridade">Verificar integridade</button><div id="integ-out" style="margin-top:10px"></div></div>';
 h += '<div class="card"><h3>Fechamento de turno</h3><p class="sub">Exporta o backup e os CSVs e registra auditoria.</p><button class="btn-x green" type="button" data-action="fechamento">Executar fechamento</button></div>';
-h += '<div class="card"><h3>Versão do app</h3><p class="sub">Controle de Equipamentos · esquema 7</p></div>';
-h += '<div class="card"><h3>Sobre a senha</h3><p class="legal">A senha roda no navegador e é visível no código-fonte. Funciona como barreira de procedimento e rastro de autoria, não como segurança criptográfica. No Power Apps isso vira papel de segurança com Entra ID e auditoria nativa do Dataverse.</p></div>';
 h += '<div class="card"><h3>Simulação de Power Apps</h3><p class="sub">Equivalências previstas para a migração.</p><div style="overflow-x:auto"><table class="tb"><thead><tr><th>Neste app</th><th>No Power Apps</th></tr></thead><tbody><tr><td>Lista pesquisável</td><td>ComboBox com SearchFields</td></tr><tr><td>Controle segmentado</td><td>Radio e Segmented</td></tr><tr><td>Seleção de pessoa</td><td>Lookup em vez de digitação</td></tr><tr><td>QR</td><td>Scanner de código de barras</td></tr><tr><td>Fotos</td><td>Coluna de arquivo</td></tr><tr><td>Coleções locais</td><td>Coleção local nesta fase; Dataverse na migração</td></tr></tbody></table></div></div>';
 h += '<div class="card"><h3>Ações destrutivas</h3><p class="sub">Exigem senha e confirmação dupla.</p><div class="row"><button class="btn-x" type="button" data-action="restaurar-base">Restaurar base vazia</button><button class="btn-x danger" type="button" data-action="limpar-tudo">Limpar tudo</button></div></div>';
 h += '<div class="card"><h3>Auditoria</h3><p class="sub">Registros recentes. Exportação exige senha.</p><div class="row"><button class="btn-x" type="button" data-action="export-audit">Exportar auditoria</button></div>';
@@ -2877,7 +2873,7 @@ function importarPlanilha(XLSX, wb, nomeArquivo) {
       if (!o.movimentacao_id) return;
       var ex = S.contextosUso.filter(function (c) { return c.movimentacao_id === o.movimentacao_id; })[0];
       var dados = {
-        movimentacao_id: o.movimentacao_id, pet: o.pet || '', espaco: o.espaco || '',
+        movimentacao_id: o.movimentacao_id, ptp: o.ptp || '', espaco: o.espaco || '',
         supervisor_email: o.supervisor_email || '', vigia_email: o.vigia_email || '',
         atividade: o.atividade || '', plano_resgate: snValor(o.plano_resgate),
         tipo_trabalho: o.tipo_trabalho || '', altura_faixa: o.altura_faixa || '',
@@ -3028,7 +3024,7 @@ cr_checklist_execucao: ["id","movimentacao_id","template","versao","tag","data_h
 cr_checklist_resposta: ["execucao_id","item_id","bloco","resultado","valor_medido","unidade","evidencia","observacao"],
 cr_nao_conformidade: ["id","tag","item_id","bloco","clausula","data_hora","responsavel_email","tipo_avaria","destinacao","lote","lote_bloqueado","status"],
 cr_liberacao: ["id","pessoa_email","motivo","validade_dias","autor_email","data_hora","expira_em"],
-cr_contexto_uso: ["movimentacao_id","pet","espaco","supervisor_email","vigia_email","atividade","plano_resgate","tipo_trabalho","altura_faixa","ancoragem","ar_pt"],
+cr_contexto_uso: ["movimentacao_id","ptp","espaco","supervisor_email","vigia_email","atividade","plano_resgate","tipo_trabalho","altura_faixa","ancoragem","ar_pt"],
 cr_auditoria: ["id","data_hora","operador_email","acao","entidade","registro_id","detalhe","dados_antes","dados_depois"]
 };
 function csvCell(v) {
@@ -3180,7 +3176,7 @@ var ROTEIRO_ITEMS = [
 "Fotos por item são viáveis no balcão.",
 "A checagem de ASO, NR-33 e NR-35 deve bloquear a retirada.",
 "A liberação excepcional da técnica resolve as exceções.",
-"Os campos de PET devem ficar no app.",
+"Os campos de PTP devem ficar no app.",
 "O bloqueio de lote em caso de não conformidade é aplicável."
 ];
 RENDERERS.roteiro = function (v) {
@@ -3639,7 +3635,7 @@ renderTab("retirar");
 }
 else if (t.hasAttribute && t.hasAttribute("data-ctx")) {
 var id = t.getAttribute("data-ctx");
-var key = { "ctx-pet": "pet", "ctx-espaco": "espaco", "ctx-sup": "supervisor", "ctx-vig": "vigia", "ctx-atv": "atividade", "ctx-tipo": "tipoTrab", "ctx-anc": "ancoragem" }[id];
+var key = { "ctx-ptp": "ptp", "ctx-espaco": "espaco", "ctx-sup": "supervisor", "ctx-vig": "vigia", "ctx-atv": "atividade", "ctx-tipo": "tipoTrab", "ctx-anc": "ancoragem" }[id];
 if (key) RET[key] = t.value;
 renderTab("retirar");
 }
