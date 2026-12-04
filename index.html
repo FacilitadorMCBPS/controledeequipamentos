@@ -1149,6 +1149,15 @@ body{background:#fff}
 .print-sign{margin-top:40px;border-top:1px solid #000;padding-top:4px}
 }
 </style>
+<!-- PWA: torna o app instalável e mantém o funcionamento sem internet -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2D4057">
+<meta name="application-name" content="Equipamentos">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Equipamentos">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 </head>
 <body>
 <div class="ident-strip" id="ident-strip">Controle de Equipamentos</div>
@@ -1163,6 +1172,8 @@ body{background:#fff}
 </div>
 <div class="hdr-actions">
 <span id="op-chip" class="pill">Operador: não identificado</span>
+<span id="sync-selo" hidden style="font-size:12px;font-weight:600;padding:5px 10px;border-radius:999px;background:#e7f5ee;color:#1E7B4F">✓ planilha em dia</span>
+<button class="btn-x" id="btn-instalar" type="button" hidden onclick="window.__instalarApp()">⤓ Instalar app</button>
 <button class="btn-x" id="btn-logout" type="button">Sair</button>
 </div>
 </div>
@@ -1310,7 +1321,7 @@ templates: ["NR-33 detector multigás", "NR-35 cinto e talabarte", "NR-35 trava-
 function emptyState() {
 return {
 equipamentos: [], pessoas: [], tipos: [],
-listasApoio: { espacos: [], PTPS: [], ancoragens: [], atividades: [] },
+listasApoio: { espacos: [], pets: [], ancoragens: [], atividades: [] },
 movimentacoes: [], checklistsExecutados: [], respostas: [], naoConformidades: [],
 liberacoes: [], auditoria: [], filaSincronizacao: [], roteiro: {}, contextosUso: [],
 meta: { ultimoBackup: null, ultimoSalvamento: null, operador: "", sessaoEmail: "", sheetsUrl: "", ultimaSync: "", ultimaSyncStatus: "" },
@@ -1332,7 +1343,7 @@ return [
 ];
 }
 function seedListas() {
-return { espacos: [], ptps: [], ancoragens: [], atividades: DOMAIN.atividades.slice() };
+return { espacos: [], pets: [], ancoragens: [], atividades: DOMAIN.atividades.slice() };
 }
 
 function loadState() {
@@ -1384,6 +1395,8 @@ function saveState() {
 S.meta.ultimoSalvamento = nowStr();
 S.versaoEsquema = SCHEMA;
 try { storeSet(KEY6, JSON.stringify(S)); } catch (e) { diagErrors.push("Salvar: " + e.message); }
+/* Qualquer gravação marca a base como alterada e agenda o envio para a planilha. */
+try { marcarAlterado(); agendarSync(); } catch (e) {}
 }
 
 /* ============ UTILITÁRIOS ============ */
@@ -1837,15 +1850,16 @@ html += '<div class="grid" style="margin-top:4px"><button class="bigbtn" type="b
 html += '<div class="grid" style="margin-top:16px"><div class="card"><h3>Backup e importação</h3><p class="sub">Exporte o arquivo JSON completo ou importe um backup existente.</p><div class="row"><button class="btn-x primary" type="button" data-action="export-xlsx">Baixar planilha única (.xlsx)</button><button class="btn-x" type="button" data-action="import-xlsx-pick">Importar planilha ou backup</button></div><p class="legal" style="margin-top:6px">Uma planilha com todas as abas: serve para conferir, arquivar e reimportar.</p></div>';
 html += '<div class="card"><h3>Fechamento de turno</h3><p class="sub">Resumo do turno e execução com senha e auditoria.</p><div class="row"><span class="pill info">' + S.movimentacoes.length + ' movimentações</span><span class="pill">' + S.naoConformidades.length + ' não conformidades</span></div><div class="hr"></div><button class="btn-x green" type="button" data-action="fechamento">Executar fechamento de turno</button></div></div>';
 html += '<input type="file" id="file-import" accept=".xlsx,.xls,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json" hidden><input type="file" id="file-backup" accept=".json,application/json" hidden><input type="file" id="file-csv" accept=".csv,text/csv" multiple hidden>';
+html += '<p class="legal" style="margin-top:12px">Identifique o operador na primeira ação auditada. A senha roda no navegador e é visível no código-fonte; funciona como barreira de procedimento e rastro de autoria, não como segurança criptográfica.</p>';
 v.innerHTML = html;
 };
 function kpiCard(v, l, c) { return '<div class="kpi"><div class="v">' + v + '</div><div class="l">' + esc(l) + '</div><div class="c">' + esc(c) + '</div></div>'; }
 
 /* ============ RETIRAR ============ */
-var RET = { step: 1, eq: "", pessoa: "", pessoaNova: null, checks: {}, medidas: {}, obs: {}, contexto: {}, plano: false, altFaixa: "", tipoTrab: "", ancoragem: "", arpt: "", ptp: "", espaco: "", supervisor: "", vigia: "", atividade: "" };
+var RET = { step: 1, eq: "", pessoa: "", pessoaNova: null, checks: {}, medidas: {}, obs: {}, contexto: {}, plano: false, altFaixa: "", tipoTrab: "", ancoragem: "", arpt: "", pet: "", espaco: "", supervisor: "", vigia: "", atividade: "" };
 var RET_SEARCH = { eq: "", pe: "" };
 
-function resetRet() { RET = { step: 1, eq: "", pessoa: "", pessoaNova: null, checks: {}, medidas: {}, obs: {}, contexto: {}, plano: false, altFaixa: "", tipoTrab: "", ancoragem: "", arpt: "", ptp: "", espaco: "", supervisor: "", vigia: "", atividade: "" }; }
+function resetRet() { RET = { step: 1, eq: "", pessoa: "", pessoaNova: null, checks: {}, medidas: {}, obs: {}, contexto: {}, plano: false, altFaixa: "", tipoTrab: "", ancoragem: "", arpt: "", pet: "", espaco: "", supervisor: "", vigia: "", atividade: "" }; }
 
 RENDERERS.retirar = function (v) {
 var steps = ["1 Equipamento", "2 Colaborador", "3 Checklist", "4 Contexto", "5 Confirmar"];
@@ -1882,6 +1896,7 @@ var h = '<div class="card"><h3>Passo 1 · Equipamento</h3><p class="sub">Pesquis
 h += '<div class="row"><div class="field" style="flex:2"><label for="ret-eq-search">Pesquisar equipamento</label><input class="inp" id="ret-eq-search" type="search" placeholder="Ex.: EPI-0001 ou multigás" value="' + esc(RET_SEARCH.eq) + '"></div>';
 h += '<div class="field" style="flex:2"><label for="ret-eq">Equipamento</label><select class="inp" id="ret-eq"><option value="">Selecione um equipamento</option>' + eqOptions(RET_SEARCH.eq) + '</select></div>';
 h += '<div class="field nofl" style="align-self:flex-end"><button class="btn-x" type="button" data-action="scan-qr">Escanear QR</button></div></div>';
+h += '<span class="hint" style="font-size:12px;color:#64748b">Leitor simulado: a folha de leitura permite tocar o código.</span>';
 if (!S.equipamentos.length) h += '<div class="empty" style="margin-top:12px">Nenhum equipamento cadastrado. Cadastre em Cadastrar › Equipamentos.</div>';
 if (RET.eq) {
 var eq = findEq(RET.eq);
@@ -1991,11 +2006,11 @@ return h;
 function stepContexto() {
 var eq = findEq(RET.eq); if (!eq) return '<div class="card"><h3>Passo 4 · Contexto</h3><div class="empty">Selecione um equipamento no passo 1.</div></div>';
 var h = '<div class="card"><h3>Passo 4 · Contexto de uso</h3><p class="sub">Tudo por seleção. Campos obrigatórios conforme a categoria do tipo.</p>';
-var ptps = S.listasApoio.ptps, espacos = S.listasApoio.espacos, anc = S.listasApoio.ancoragens, atv = S.listasApoio.atividades;
+var pets = S.listasApoio.pets, espacos = S.listasApoio.espacos, anc = S.listasApoio.ancoragens, atv = S.listasApoio.atividades;
 var sup = S.pessoas.filter(function (p) { return p.nr33Funcao === "Supervisor de entrada"; });
 var vig = S.pessoas.filter(function (p) { return p.nr33Funcao === "Vigia"; });
 if (isNR33(eq)) {
-h += lista("PTP aberta", "ctx-ptp", RET.ptp, ptp.map(function (x) { return x.nome; }), "Cadastre PTP em Cadastrar › Listas de apoio.");
+h += lista("PET aberta", "ctx-pet", RET.pet, pets.map(function (x) { return x.nome; }), "Cadastre PET em Cadastrar › Listas de apoio.");
 h += lista("Espaço confinado", "ctx-espaco", RET.espaco, espacos.map(function (x) { return x.nome; }), "Cadastre espaços em Cadastrar › Listas de apoio.");
 h += lista("Supervisor de entrada", "ctx-sup", RET.supervisor, sup.map(function (x) { return x.email; }), "Nenhum supervisor cadastrado com função correspondente.");
 h += lista("Vigia", "ctx-vig", RET.vigia, vig.map(function (x) { return x.email; }), "Nenhum vigia cadastrado com função correspondente.");
@@ -2052,7 +2067,7 @@ return its.every(function (x) { return !!RET.checks[x.i.id]; }) && (CHECKLISTS["
 }
 if (RET.step === 4) {
 var eq4 = findEq(RET.eq); if (!eq4) return false;
-if (isNR33(eq4)) return !!RET.ptp && !!RET.espaco && !!RET.supervisor && !!RET.vigia && !!RET.atividade && RET.plano === true;
+if (isNR33(eq4)) return !!RET.pet && !!RET.espaco && !!RET.supervisor && !!RET.vigia && !!RET.atividade && RET.plano === true;
 if (isNR35(eq4)) return !!RET.tipoTrab && !!RET.altFaixa && !!RET.ancoragem && !!RET.arpt;
 return true;
 }
@@ -2075,7 +2090,7 @@ S.checklistsExecutados.unshift(exec);
 its.forEach(function (x) { S.respostas.unshift({ execucao_id: exec.id, item_id: x.i.id, bloco: x.b, resultado: RET.checks[x.i.id] || "", valor_medido: RET.medidas[x.i.id] || "", unidade: "", evidencia: "foto", observacao: RET.obs[x.i.id] || "" }); });
 }
 S.respostas = S.respostas.slice(0, 2000);
-var ctx = { movimentacao_id: id, ptp: RET.ptp, espaco: RET.espaco, supervisor_email: RET.supervisor, vigia_email: RET.vigia, atividade: RET.atividade, plano_resgate: RET.plano ? "Sim" : "Não", tipo_trabalho: RET.tipoTrab, altura_faixa: RET.altFaixa, ancoragem: RET.ancoragem, ar_pt: RET.arpt };
+var ctx = { movimentacao_id: id, pet: RET.pet, espaco: RET.espaco, supervisor_email: RET.supervisor, vigia_email: RET.vigia, atividade: RET.atividade, plano_resgate: RET.plano ? "Sim" : "Não", tipo_trabalho: RET.tipoTrab, altura_faixa: RET.altFaixa, ancoragem: RET.ancoragem, ar_pt: RET.arpt };
 S.contextosUso = S.contextosUso || []; S.contextosUso.unshift(ctx);
 S.filaSincronizacao.push({ id: id, tipo: "movimentação", ts: nowStr() });
 audit("retirada", "movimentação", id, "Retirada de " + eq.tag + " por " + p.nome, null, { tag: eq.tag, pessoa: p.email });
@@ -2312,10 +2327,10 @@ return h;
 }
 function cadListas() {
 var L = S.listasApoio;
-var h = '<div class="card"><h3>Listas de apoio</h3><p class="sub">Espaços confinados, PTP, pontos de ancoragem e atividades. Edição com senha.</p>';
-h += '<div class="row"><div class="field"><label for="ls-tipo">Lista</label><select class="inp" id="ls-tipo"><option value="espacos">Espaços confinados</option><option value="ptps">PTP abertas</option><option value="ancoragens">Pontos de ancoragem</option><option value="atividades">Atividades</option></select></div><div class="field"><label for="ls-nome">Novo item</label><input class="inp" id="ls-nome" placeholder="Ex.: Tanque de água bruta 2"></div></div>';
+var h = '<div class="card"><h3>Listas de apoio</h3><p class="sub">Espaços confinados, PET, pontos de ancoragem e atividades. Edição com senha.</p>';
+h += '<div class="row"><div class="field"><label for="ls-tipo">Lista</label><select class="inp" id="ls-tipo"><option value="espacos">Espaços confinados</option><option value="pets">PET abertas</option><option value="ancoragens">Pontos de ancoragem</option><option value="atividades">Atividades</option></select></div><div class="field"><label for="ls-nome">Novo item</label><input class="inp" id="ls-nome" placeholder="Ex.: Tanque de água bruta 2"></div></div>';
 h += '<div class="row"><button class="btn-x primary" type="button" data-action="ls-add-auth">Adicionar item</button></div></div>';
-[["Espaços confinados", "espacos"], ["PTP abertas", "ptps"], ["Pontos de ancoragem", "ancoragens"], ["Atividades", "atividades"]].forEach(function (p) {
+[["Espaços confinados", "espacos"], ["PET abertas", "pets"], ["Pontos de ancoragem", "ancoragens"], ["Atividades", "atividades"]].forEach(function (p) {
 h += '<div class="card"><h3>' + p[0] + '</h3>';
 var arr = L[p[1]] || [];
 if (!arr.length) h += vazioTxt("Nenhum item cadastrado nesta lista.");
@@ -2399,13 +2414,22 @@ h += '<div class="row" style="margin-top:12px"><button class="btn-x" type="butto
 h += '<p class="legal" style="margin-top:8px">No fechamento de turno sai só a planilha — nada de dez arquivos. O JSON fica como cópia técnica, para restauração idêntica.</p></div>';
 h += '<div class="card"><h3>Armazenamento</h3><p class="sub">Chave e volume do registro local.</p><div class="grid">' + kpi2("Chave", KEY6) + kpi2("Último salvamento", S.meta.ultimoSalvamento || "—") + kpi2("Último backup", S.meta.ultimoBackup || "—") + kpi2("Volume", volume + " KB · " + storageKind) + '</div>';
 h += '<div class="chips" style="margin-top:10px">' + Object.keys(counts).map(function (k) { return '<span class="pill info">' + k + ': ' + counts[k] + '</span>'; }).join("") + '</div></div>';
-h += '<div class="card hi"><h3>Sincronização com Google Sheets</h3><p class="sub">Envia equipamentos, pessoas, movimentos e auditória para a planilha oficial. O padrão das colunas é o mesmo das listas do SharePoint.</p>';
-h += '<div class="field"><label for="sync-url">Endereço do Web App (Apps Script)</label><input class="inp" id="sync-url" value="' + esc(S.meta.sheetsUrl || "") + '" placeholder="https://script.google.com/macros/s/.../exec"><span class="hint">Cole o endereço terminado em /exec. Fica salvo neste aparelho.</span></div>';
-h += '<div class="row"><button class="btn-x primary" type="button" data-action="sync-salvar">Salvar endereço</button><button class="btn-x green" type="button" data-action="sync-agora">Sincronizar agora</button></div>';
-h += '<div class="grid" style="margin-top:10px">' + kpi2("Pendentes na fila", String(S.filaSincronizacao.length)) + kpi2("Última sincronização", S.meta.ultimaSync || "nunca") + kpi2("Situação", S.meta.ultimaSyncStatus || "—") + '</div>';
-h += '<p class="legal" style="margin-top:8px">Se ficar sem sinal, o registro continua no aparelho e vai na próxima sincronização. Nunca perca um registro por falta de rede.</p></div>';
+h += '<div class="card hi"><h3>Sincronização automática</h3><p class="sub">O app envia sozinho para a planilha quando tem internet. Você só configura uma vez, aqui neste aparelho.</p>';
+h += '<div class="field"><label for="sync-url">Endereço do Web App (termina em /exec)</label><input class="inp" id="sync-url" value="' + esc(S.meta.sheetsUrl || "") + '" placeholder="https://script.google.com/macros/s/.../exec"></div>';
+h += '<div class="field"><label for="sync-token">Palavra-chave (TOKEN do script)</label><input class="inp" id="sync-token" value="' + esc(S.meta.sheetsToken || "") + '" placeholder="a mesma palavra que está no Code.gs"><span class="hint">É a fechadura do script: sem ela, a planilha recusa o envio.</span></div>';
+h += '<div class="row"><button class="btn-x primary" type="button" data-action="sync-salvar">Salvar e ativar</button><button class="btn-x green" type="button" data-action="sync-agora">Enviar agora</button></div>';
+h += '<div class="grid" style="margin-top:10px">' + kpi2("Situação", syncConfigurada() ? (syncPendente() ? "pendente" : "em dia") : "não configurada") + kpi2("Último envio", S.meta.ultimaSync || "nunca") + kpi2("Última alteração", S.meta.alteradoEm || "—") + kpi2("No servidor", S.meta.ultimaSyncResumo || "—") + '</div>';
+h += '<p class="legal" style="margin-top:8px">Como funciona: depois de cada movimentação o app espera alguns segundos e envia. Sem sinal, guarda no aparelho e manda quando a rede voltar. Nada se perde.</p>';
+if (syncConfigurada()) h += '<p class="legal" style="margin-top:4px">Status atual: <b>' + esc(S.meta.ultimaSyncStatus === "ok" ? "tudo enviado" : (SYNC.ocupado ? "enviando" : "com pendência")) + '</b>. Cada envio fica registrado na aba <b>Sincronizacoes</b> da planilha.</p>';
+h += '</div>';
+
+/* Espelho da planilha: último envio visto de dentro do app */
+h += '<div class="card"><h3>O que vai para a planilha</h3><p class="sub">Todas as tabelas, com as mesmas colunas das listas do SharePoint.</p><div class="chips" style="margin-top:6px">'
++ TABELAS_SYNC.map(function (t) { return '<span class="pill info">' + esc(t.aba) + '</span>'; }).join("") + '</div></div>';
 h += '<div class="card"><h3>Integridade do registro</h3><p class="sub">Confere contagens e campos obrigatórios.</p><button class="btn-x" type="button" data-action="integridade">Verificar integridade</button><div id="integ-out" style="margin-top:10px"></div></div>';
 h += '<div class="card"><h3>Fechamento de turno</h3><p class="sub">Exporta o backup e os CSVs e registra auditoria.</p><button class="btn-x green" type="button" data-action="fechamento">Executar fechamento</button></div>';
+h += '<div class="card"><h3>Versão do app</h3><p class="sub">Controle de Equipamentos · esquema 7</p></div>';
+h += '<div class="card"><h3>Sobre a senha</h3><p class="legal">A senha roda no navegador e é visível no código-fonte. Funciona como barreira de procedimento e rastro de autoria, não como segurança criptográfica. No Power Apps isso vira papel de segurança com Entra ID e auditoria nativa do Dataverse.</p></div>';
 h += '<div class="card"><h3>Simulação de Power Apps</h3><p class="sub">Equivalências previstas para a migração.</p><div style="overflow-x:auto"><table class="tb"><thead><tr><th>Neste app</th><th>No Power Apps</th></tr></thead><tbody><tr><td>Lista pesquisável</td><td>ComboBox com SearchFields</td></tr><tr><td>Controle segmentado</td><td>Radio e Segmented</td></tr><tr><td>Seleção de pessoa</td><td>Lookup em vez de digitação</td></tr><tr><td>QR</td><td>Scanner de código de barras</td></tr><tr><td>Fotos</td><td>Coluna de arquivo</td></tr><tr><td>Coleções locais</td><td>Coleção local nesta fase; Dataverse na migração</td></tr></tbody></table></div></div>';
 h += '<div class="card"><h3>Ações destrutivas</h3><p class="sub">Exigem senha e confirmação dupla.</p><div class="row"><button class="btn-x" type="button" data-action="restaurar-base">Restaurar base vazia</button><button class="btn-x danger" type="button" data-action="limpar-tudo">Limpar tudo</button></div></div>';
 h += '<div class="card"><h3>Auditoria</h3><p class="sub">Registros recentes. Exportação exige senha.</p><div class="row"><button class="btn-x" type="button" data-action="export-audit">Exportar auditoria</button></div>';
@@ -2428,11 +2452,150 @@ var TABELAS_SYNC = [
 { chave: "cr_auditoria", aba: "Auditoria", id: "id" }
 ];
 function pacoteSync() {
-var out = { geradoEm: nowStr(), operador: S.meta.sessaoEmail || "", tabelas: {} };
+var out = { token: S.meta.sheetsToken || "", geradoEm: nowStr(), operador: S.meta.sessaoEmail || "", tabelas: {} };
 TABELAS_SYNC.forEach(function (t) {
 out.tabelas[t.aba] = { colunas: CSV_SPEC[t.chave], chave: t.id, linhas: rowsFor(t.chave) };
 });
 return out;
+}
+
+/* ============================================================================
+   SINCRONIZAÇÃO AUTOMÁTICA
+   ----------------------------------------------------------------------------
+   Regras, pensadas para o campo:
+   - Nunca envia sem internet: se o envio falha, fica pendente e tenta depois.
+   - Espera o app ficar parado (ninguém digitando) para não atrapalhar o balcão.
+   - Não repete envio em menos de 1 minuto, nem mais de 1 por vez.
+   - Se ficar mais de 15 minutos sem conseguir enviar, avisa uma vez.
+   ============================================================================ */
+var SYNC = {
+  ocupado: false,
+  timer: null,
+  ultimaTentativa: 0,
+  falhasSeguidas: 0,
+  jaAvisou: false,
+  INTERVALO_MIN: 60000,      /* mínimo entre dois envios */
+  ESPERA_APOS_USO: 4000,     /* espera o usuário parar de mexer */
+  CHEcAGEM_MS: 20000         /* verifica a cada 20 s se há novidade */
+};
+
+function syncConfigurada() {
+  return !!(S.meta.sheetsUrl && S.meta.sheetsToken);
+}
+function syncPendente() {
+  if (!syncConfigurada()) return false;
+  var alterado = S.meta.alteradoEm || "";
+  var enviado = S.meta.ultimaSync || "";
+  if ((S.filaSincronizacao || []).length) return true;
+  return !!alterado && alterado > enviado;
+}
+function marcarAlterado() {
+  S.meta.alteradoEm = nowStr();
+}
+function agendarSync(imediato) {
+  if (!syncConfigurada()) return;
+  if (SYNC.timer) { clearTimeout(SYNC.timer); SYNC.timer = null; }
+  var espera = imediato ? 300 : SYNC.ESPERA_APOS_USO;
+  SYNC.timer = setTimeout(function () {
+    SYNC.timer = null;
+    sincronizarAutomatico();
+  }, espera);
+}
+function sincronizarAutomatico(forcar) {
+  if (!syncConfigurada()) return;
+  if (SYNC.ocupado) return;
+  if (!navigator.onLine) return;
+  var agora = Date.now();
+  if (!forcar && agora - SYNC.ultimaTentativa < SYNC.INTERVALO_MIN) return;
+  if (!forcar && !syncPendente()) return;
+
+  SYNC.ocupado = true;
+  SYNC.ultimaTentativa = agora;
+
+  var url = String(S.meta.sheetsUrl || "").trim();
+  fetch(url, {
+    method: "POST",
+    mode: "cors",
+    redirect: "follow",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(pacoteSync())
+  })
+  .then(function (r) { return r.text().then(function (t) { return { ok: r.ok, texto: t }; }); })
+  .then(function (r) {
+    var res = {};
+    try { res = JSON.parse(r.texto); } catch (e) {}
+    if (r.ok && res.ok !== false) {
+      S.meta.ultimaSync = nowStr();
+      S.meta.ultimaSyncStatus = "ok";
+      S.meta.ultimaSyncResumo = res.totalLinhas !== undefined ? (res.totalLinhas + " linha(s)") : "";
+      S.filaSincronizacao = [];
+      SYNC.falhasSeguidas = 0;
+      SYNC.jaAvisou = false;
+      audit("sincronização automática", "sistema", "sheets", "Enviado sem pendências", null, null);
+      saveState();
+      atualizaSeloSync();
+    } else {
+      throw new Error(res.erro || ("A planilha recusou o envio (" + r.status + ")"));
+    }
+  })
+  .catch(function (e) {
+    S.meta.ultimaSyncStatus = "pendente";
+    SYNC.falhasSeguidas++;
+    diagErrors.push("Sync automática: " + e.message);
+    saveState();
+    atualizaSeloSync();
+    /* Só avisa depois de várias falhas, para não apitar em cada oscilação de rede. */
+    if (SYNC.falhasSeguidas >= 3 && !SYNC.jaAvisou) {
+      SYNC.jaAvisou = true;
+      toast("Sem conexão com a planilha há um tempo. Os dados estão salvos no aparelho.", "error");
+    }
+  })
+  .finally(function () {
+    SYNC.ocupado = false;
+    atualizaSeloSync();
+  });
+}
+
+/* Selo no cabeçalho: mostra se está tudo enviado. */
+function atualizaSeloSync() {
+  var el = document.getElementById("sync-selo");
+  if (!el) return;
+  if (!syncConfigurada()) { el.hidden = true; return; }
+  el.hidden = false;
+  var pend = syncPendente();
+  if (SYNC.ocupado) {
+    el.textContent = "⇅ enviando…";
+    el.style.background = "#eef4fb";
+    el.style.color = "#0B5CAB";
+  } else if (pend) {
+    el.textContent = "⇅ pendente";
+    el.style.background = "#fdf3e3";
+    el.style.color = "#8a5a00";
+  } else {
+    el.textContent = "✓ planilha em dia";
+    el.style.background = "#e7f5ee";
+    el.style.color = "#1E7B4F";
+  }
+}
+
+function iniciarSyncAutomatica() {
+  /* Quando o app volta a ter internet, envia o que estava pendente. */
+  window.addEventListener("online", function () { agendarSync(true); });
+  window.addEventListener("offline", function () { atualizaSeloSync(); });
+
+  /* Ao fechar ou trocar de aba, tenta um último envio (melhor esforço). */
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") sincronizarAutomatico();
+  });
+  window.addEventListener("pagehide", function () { sincronizarAutomatico(); });
+
+  /* Verificação periódica: se sobrou pendência de uma sessão anterior, envia. */
+  setInterval(function () {
+    if (document.visibilityState === "visible") sincronizarAutomatico();
+  }, SYNC.CHECAGEM_MS);
+
+  atualizaSeloSync();
+  agendarSync();
 }
 function sincronizarSheets(cb) {
 var url = (S.meta.sheetsUrl || "").trim();
@@ -2873,7 +3036,7 @@ function importarPlanilha(XLSX, wb, nomeArquivo) {
       if (!o.movimentacao_id) return;
       var ex = S.contextosUso.filter(function (c) { return c.movimentacao_id === o.movimentacao_id; })[0];
       var dados = {
-        movimentacao_id: o.movimentacao_id, ptp: o.ptp || '', espaco: o.espaco || '',
+        movimentacao_id: o.movimentacao_id, pet: o.pet || '', espaco: o.espaco || '',
         supervisor_email: o.supervisor_email || '', vigia_email: o.vigia_email || '',
         atividade: o.atividade || '', plano_resgate: snValor(o.plano_resgate),
         tipo_trabalho: o.tipo_trabalho || '', altura_faixa: o.altura_faixa || '',
@@ -3024,7 +3187,7 @@ cr_checklist_execucao: ["id","movimentacao_id","template","versao","tag","data_h
 cr_checklist_resposta: ["execucao_id","item_id","bloco","resultado","valor_medido","unidade","evidencia","observacao"],
 cr_nao_conformidade: ["id","tag","item_id","bloco","clausula","data_hora","responsavel_email","tipo_avaria","destinacao","lote","lote_bloqueado","status"],
 cr_liberacao: ["id","pessoa_email","motivo","validade_dias","autor_email","data_hora","expira_em"],
-cr_contexto_uso: ["movimentacao_id","ptp","espaco","supervisor_email","vigia_email","atividade","plano_resgate","tipo_trabalho","altura_faixa","ancoragem","ar_pt"],
+cr_contexto_uso: ["movimentacao_id","pet","espaco","supervisor_email","vigia_email","atividade","plano_resgate","tipo_trabalho","altura_faixa","ancoragem","ar_pt"],
 cr_auditoria: ["id","data_hora","operador_email","acao","entidade","registro_id","detalhe","dados_antes","dados_depois"]
 };
 function csvCell(v) {
@@ -3176,7 +3339,7 @@ var ROTEIRO_ITEMS = [
 "Fotos por item são viáveis no balcão.",
 "A checagem de ASO, NR-33 e NR-35 deve bloquear a retirada.",
 "A liberação excepcional da técnica resolve as exceções.",
-"Os campos de PTP devem ficar no app.",
+"Os campos de PET devem ficar no app.",
 "O bloqueio de lote em caso de não conformidade é aplicável."
 ];
 RENDERERS.roteiro = function (v) {
@@ -3368,11 +3531,25 @@ toast("Primeiros passos ocultados.", "success");
 break;
 case "sync-salvar": {
 var elu = document.getElementById("sync-url");
+var elt = document.getElementById("sync-token");
 var val = (elu && elu.value || "").trim();
-if (val && !/^https?:\/\//.test(val)) { toast("Endereço inválido.", "error"); break; }
-S.meta.sheetsUrl = val; saveState(); toast("Endereço salvo.", "success"); renderTab("dados"); break;
+var tk = (elt && elt.value || "").trim();
+if (val && !/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec/.test(val)) {
+toast("O endereço precisa ser o /exec do Web App publicado.", "error"); break;
 }
-case "sync-agora": sincronizarSheets(function () { renderTab("dados"); }); break;
+S.meta.sheetsUrl = val;
+S.meta.sheetsToken = tk;
+saveState();
+if (val && tk) {
+toast("Ativado. Enviando o primeiro pacote…", "success");
+sincronizarAutomatico(true);
+} else {
+toast("Salvo. Faltam endereço ou palavra-chave para enviar.", "error");
+}
+setTimeout(function () { renderTab("dados"); }, 900);
+break;
+}
+case "sync-agora": sincronizarAutomatico(true); setTimeout(function () { renderTab("dados"); }, 1400); break;
 case "imp-ok":
 /* Aplica o backup/CSV pendente depois de pedir e-mail e senha. */
 askAudit("Aplicar importação", "A importação substitui os dados atuais. Ação registrada na auditoria.", true, function () {
@@ -3635,7 +3812,7 @@ renderTab("retirar");
 }
 else if (t.hasAttribute && t.hasAttribute("data-ctx")) {
 var id = t.getAttribute("data-ctx");
-var key = { "ctx-ptp": "ptp", "ctx-espaco": "espaco", "ctx-sup": "supervisor", "ctx-vig": "vigia", "ctx-atv": "atividade", "ctx-tipo": "tipoTrab", "ctx-anc": "ancoragem" }[id];
+var key = { "ctx-pet": "pet", "ctx-espaco": "espaco", "ctx-sup": "supervisor", "ctx-vig": "vigia", "ctx-atv": "atividade", "ctx-tipo": "tipoTrab", "ctx-anc": "ancoragem" }[id];
 if (key) RET[key] = t.value;
 renderTab("retirar");
 }
@@ -3701,6 +3878,7 @@ var steps = [
 ["eventos", stepEvents],
 ["identificação", stepIdent],
 ["início", stepHome],
+["sincronização", iniciarSyncAutomatica],
 ["aviso", stepOpeningNotice]
 ];
 steps.forEach(function (s) {
@@ -3708,6 +3886,58 @@ try { s[1](); } catch (e) { diagErrors.push("Etapa " + s[0] + ": " + e.message);
 });
 jsOk = true;
 });
+</script>
+<!-- Instalação e funcionamento offline -->
+<script>
+(function () {
+  /* Registra o service worker. É o que permite instalar o app e abrir sem internet. */
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').then(function () {}).catch(function (e) {
+        try { diagErrors.push('Service worker: ' + e.message); } catch (x) {}
+      });
+    });
+  }
+
+  /* Botão "Instalar app": aparece quando o navegador permite a instalação. */
+  var convite = null;
+  function mostrarBotaoInstalar() {
+    var b = document.getElementById('btn-instalar');
+    if (b) b.hidden = false;
+  }
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    convite = e;
+    mostrarBotaoInstalar();
+  });
+  window.__instalarApp = function () {
+    if (!convite) {
+      /* No iPhone o navegador não oferece o convite: ensina o caminho manual. */
+      var ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
+      toast(ios
+        ? 'No iPhone: toque em Compartilhar e depois em "Adicionar à Tela de Início".'
+        : 'Use o menu do navegador e escolha "Instalar aplicativo".', 'success');
+      return;
+    }
+    convite.prompt();
+    convite.userChoice.then(function () { convite = null; });
+  };
+  window.addEventListener('appinstalled', function () {
+    var b = document.getElementById('btn-instalar');
+    if (b) b.hidden = true;
+    try { toast('Aplicativo instalado.', 'success'); } catch (e) {}
+  });
+
+  /* Atualização: quando sai versão nova, avisa em vez de ficar no cache velho. */
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!window.__recarregou) {
+        window.__recarregou = true;
+        try { toast('Versão nova disponível. Feche e abra o app.', 'success'); } catch (e) {}
+      }
+    });
+  }
+})();
 </script>
 </body>
 </html>
