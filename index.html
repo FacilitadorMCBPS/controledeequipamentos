@@ -2474,9 +2474,12 @@ var SYNC = {
   ultimaTentativa: 0,
   falhasSeguidas: 0,
   jaAvisou: false,
-  INTERVALO_MIN: 60000,      /* mínimo entre dois envios */
-  ESPERA_APOS_USO: 4000,     /* espera o usuário parar de mexer */
-  CHEcAGEM_MS: 20000         /* verifica a cada 20 s se há novidade */
+  INTERVALO_MIN: 2500,       /* mínimo entre dois envios */
+  ESPERA_APOS_USO: 900,      /* espera o usuário parar de mexer */
+  LEITURA_MS: 15000,         /* busca novidades do servidor a cada 15 s */
+  ULTIMO_ENVIO: 0,
+  ultimaLeitura: 0,
+  lendo: false
 };
 
 function syncConfigurada() {
@@ -2495,11 +2498,110 @@ function marcarAlterado() {
 function agendarSync(imediato) {
   if (!syncConfigurada()) return;
   if (SYNC.timer) { clearTimeout(SYNC.timer); SYNC.timer = null; }
-  var espera = imediato ? 300 : SYNC.ESPERA_APOS_USO;
+  /* Envio quase imediato: a gravação acontece e o servidor recebe em ~1 segundo.
+     O pequeno atraso serve só para não enviar duas vezes num duplo clique. */
+  var espera = imediato ? 200 : SYNC.ESPERA_APOS_USO;
   SYNC.timer = setTimeout(function () {
     SYNC.timer = null;
     sincronizarAutomatico();
   }, espera);
+}
+
+/* ============================================================================
+   LEITURA DO SERVIDOR — o que faz o dado aparecer no outro celular
+   ----------------------------------------------------------------------------
+   Enquanto o app está aberto, ele pergunta ao servidor "mudou algo?" a cada
+   15 segundos. Se mudou, baixa o estado e atualiza a tela na hora.
+   Não usa WebSocket de propósito: o Apps Script não suporta, e 15 s de atraso
+   num balcão é imperceptível para quem está atendendo.
+   ============================================================================ */
+function sincronizarLeitura(forcar) {
+  if (!syncConfigurada()) return;
+  if (SYNC.lendo) return;
+  if (!navigator.onLine) return;
+  if (document.visibilityState !== 'visible' && !forcar) return;
+  /* envia não usa a mesma via: se há envio pendente, envia primeiro */
+  if (syncPendente() && !SYNC.ocupado) { sincronizarAutomatico(true); return; }
+
+  var agora = Date.now();
+  if (!forcar && agora - SYNC.ultimaLeitura < SYNC.LEITURA_MS - 2000) return;
+  SYNC.ultimaLeitura = agora;
+  SYNC.lendo = true;
+
+  var url = String(S.meta.sheetsUrl || '').trim();
+  var alvo = url + (url.indexOf('?') > -1 ? '&' : '?')
+    + 'token=' + encodeURIComponent(S.meta.sheetsToken || '')
+    + '&desde=' + encodeURIComponent(S.meta.ultimaSync || '');
+
+  fetch(alvo, { method: 'GET', mode: 'cors', redirect: 'follow' })
+    .then(function (r) { return r.text(); })
+    .then(function (txt) {
+      var res = {};
+      try { res = JSON.parse(txt); } catch (e) { return; }
+      if (!res || res.ok === false) return;
+      /* Resposta 204-like: nada mudou desde a última vez */
+      if (!res.estado) return;
+      aplicarEstadoRemoto(res.estado, res.ultimaAlteracao || '');
+    })
+    .catch(function (e) {
+      /* Leitura falhando não é erro visível: só tenta de novo depois. */
+      if (String(e.message || '').indexOf('Token') > -1) {
+        S.meta.ultimaSyncStatus = 'token';
+        diagErrors.push('Leitura: ' + e.message);
+      }
+    })
+    .finally(function () { SYNC.lendo = false; });
+}
+
+/* Aplica no aparelho o que veio do servidor, sem apagar gravação local mais nova. */
+function aplicarEstadoRemoto(remoto, marcador) {
+  if (!remoto || typeof remoto !== 'object') return;
+  var antes = JSON.stringify({
+    e: S.equipamentos.length, p: S.pessoas.length, m: S.movimentacoes.length,
+    n: S.naoConformidades.length
+  });
+
+  /* Mescla por chave: o servidor é a verdade sobre os registros que ele tem. */
+  (remoto.equipamentos || []).forEach(function (e) {
+    var alvo = findEq(e.tag);
+    if (alvo) Object.assign(alvo, e); else S.equipamentos.push(e);
+  });
+  (remoto.pessoas || []).forEach(function (p) {
+    var alvo = findPessoa(p.email);
+    if (alvo) Object.assign(alvo, p); else S.pessoas.push(p);
+  });
+  (remoto.movimentacoes || []).forEach(function (m) {
+    var alvo = S.movimentacoes.filter(function (x) { return x.id === m.id; })[0];
+    if (alvo) Object.assign(alvo, m); else S.movimentacoes.unshift(m);
+  });
+  (remoto.naoConformidades || []).forEach(function (n) {
+    var alvo = S.naoConformidades.filter(function (x) { return x.id === n.id; })[0];
+    if (alvo) Object.assign(alvo, n); else S.naoConformidades.unshift(n);
+  });
+  (remoto.liberacoes || []).forEach(function (l) {
+    if (!S.liberacoes.some(function (x) { return x.id === l.id; })) S.liberacoes.unshift(l);
+    var p = findPessoa(l.pessoa_email);
+    if (p && l.expira_em && (!p.liberacao || p.liberacao.expira_em < l.expira_em)) {
+      p.liberacao = { motivo: l.motivo, validade_dias: l.validade_dias, autor_email: l.autor_email, data_hora: l.data_hora, expira_em: l.expira_em };
+    }
+  });
+  if (remoto.tipos && remoto.tipos.length) S.tipos = remoto.tipos;
+
+  S.movimentacoes.sort(function (a, b) { return String(b.data_hora).localeCompare(String(a.data_hora)); });
+
+  if (marcador) S.meta.ultimaLeituraServidor = marcador;
+  saveState();
+  atualizaSeloSync();
+
+  var depois = JSON.stringify({
+    e: S.equipamentos.length, p: S.pessoas.length, m: S.movimentacoes.length,
+    n: S.naoConformidades.length
+  });
+  /* Só redesenha a tela se algo mudou de fato, para não piscar à toa. */
+  if (antes !== depois) {
+    try { renderAll(); } catch (e) {}
+    toast('Dados atualizados por outro usuário.', 'success');
+  }
 }
 function sincronizarAutomatico(forcar) {
   if (!syncConfigurada()) return;
@@ -2567,6 +2669,10 @@ function atualizaSeloSync() {
     el.textContent = "⇅ enviando…";
     el.style.background = "#eef4fb";
     el.style.color = "#0B5CAB";
+  } else if (SYNC.lendo) {
+    el.textContent = "⇅ atualizando…";
+    el.style.background = "#eef4fb";
+    el.style.color = "#0B5CAB";
   } else if (pend) {
     el.textContent = "⇅ pendente";
     el.style.background = "#fdf3e3";
@@ -2589,13 +2695,27 @@ function iniciarSyncAutomatica() {
   });
   window.addEventListener("pagehide", function () { sincronizarAutomatico(); });
 
-  /* Verificação periódica: se sobrou pendência de uma sessão anterior, envia. */
+  /* Laço de tempo real: envia pendência e busca novidade do servidor. */
   setInterval(function () {
-    if (document.visibilityState === "visible") sincronizarAutomatico();
-  }, SYNC.CHECAGEM_MS);
+    if (document.visibilityState !== 'visible') return;
+    if (syncPendente()) sincronizarAutomatico(); else sincronizarLeitura();
+  }, 5000);
+
+  /* Ao voltar para o app, busca na hora — é o que dá a sensação de "tempo real". */
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') {
+      SYNC.ultimaLeitura = 0;
+      sincronizarLeitura(true);
+    }
+  });
+  window.addEventListener('focus', function () {
+    SYNC.ultimaLeitura = 0;
+    sincronizarLeitura();
+  });
 
   atualizaSeloSync();
   agendarSync();
+  setTimeout(function () { sincronizarLeitura(true); }, 800);
 }
 function sincronizarSheets(cb) {
 var url = (S.meta.sheetsUrl || "").trim();
