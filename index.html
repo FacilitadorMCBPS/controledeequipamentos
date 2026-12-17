@@ -1281,6 +1281,16 @@ catch (e) { setMemMode(); }
 /* ============ ESTADO ============ */
 /* Cores de lacre por mês — procedimento COR-BS-PG-8002 (Trabalho em Altura).
    O lacre só é aplicado depois de aprovado no check list formal do mês. */
+/* ============================================================================
+   CONFIGURAÇÃO FIXA — o app já nasce ligado na planilha
+   ----------------------------------------------------------------------------
+   Deixe aqui a URL do Web App e a palavra-chave do Code.gs. Assim ninguém
+   precisa configurar nada no celular: abre e sincroniza.
+   Se trocar a implantação no Apps Script, mude a URL aqui.
+   ============================================================================ */
+var SYNC_URL_PADRAO = "https://script.google.com/macros/s/AKfycbzqPmkiCUt5xN4T-mnwozA1ZJvup6s_7tkzCOBhN_6zbTmqSdRI434jpFkrjN54PABd/exec";
+var SYNC_TOKEN_PADRAO = "equipamentos-2026-bunge";
+
 var LACRES = [
 { mes: 1, nome: "Janeiro", cor: "Branco", hex: "#FFFFFF", borda: "#94a3b8" },
 { mes: 2, nome: "Fevereiro", cor: "Preto", hex: "#111111", borda: "#111111" },
@@ -1324,7 +1334,7 @@ equipamentos: [], pessoas: [], tipos: [],
 listasApoio: { espacos: [], pets: [], ancoragens: [], atividades: [] },
 movimentacoes: [], checklistsExecutados: [], respostas: [], naoConformidades: [],
 liberacoes: [], auditoria: [], filaSincronizacao: [], roteiro: {}, contextosUso: [],
-meta: { ultimoBackup: null, ultimoSalvamento: null, operador: "", sessaoEmail: "", sheetsUrl: "", ultimaSync: "", ultimaSyncStatus: "" },
+meta: { ultimoBackup: null, ultimoSalvamento: null, operador: "", sessaoEmail: "", sheetsUrl: SYNC_URL_PADRAO, sheetsToken: SYNC_TOKEN_PADRAO, ultimaSync: "", ultimaSyncStatus: "" },
 versaoEsquema: SCHEMA
 };
 }
@@ -1346,6 +1356,13 @@ function seedListas() {
 return { espacos: [], pets: [], ancoragens: [], atividades: DOMAIN.atividades.slice() };
 }
 
+function garantirSyncPadrao() {
+/* Preenche o que faltar sem sobrescrever o que a pessoa configurou. */
+if (!S.meta) S.meta = {};
+if (!S.meta.sheetsUrl) S.meta.sheetsUrl = SYNC_URL_PADRAO;
+if (!S.meta.sheetsToken) S.meta.sheetsToken = SYNC_TOKEN_PADRAO;
+}
+
 function loadState() {
 var raw = storeGet(KEY6);
 if (raw) {
@@ -1361,6 +1378,7 @@ try { S = migrateV5(JSON.parse(old)); return; } catch (e) { diagErrors.push("Mig
 S = emptyState();
 S.tipos = seedTipos();
 S.listasApoio = seedListas();
+garantirSyncPadrao();
 }
 function mergeState(p) {
 var e = emptyState();
@@ -1369,6 +1387,9 @@ if (!e.listasApoio) e.listasApoio = seedListas();
 if (!e.tipos || !e.tipos.length) e.tipos = seedTipos();
 if (!e.meta) e.meta = emptyState().meta;
 e.versaoEsquema = SCHEMA;
+if (!e.meta) e.meta = {};
+if (!e.meta.sheetsUrl) e.meta.sheetsUrl = SYNC_URL_PADRAO;
+if (!e.meta.sheetsToken) e.meta.sheetsToken = SYNC_TOKEN_PADRAO;
 return e;
 }
 function migrateV5(o) {
@@ -1708,15 +1729,18 @@ var d = parseData(dtStr); if (!d) return false;
 return d.getTime() >= Date.now();
 }
 
+/* Gate de pessoa: só o ASO é conferido aqui.
+   Os treinamentos (NR-33 e NR-35) são controlados pelos aplicativos próprios
+   de treinamento — este app não repete essa checagem, para não divergir. */
 function gatePessoa(p) {
 var fails = [];
 var rows = [
-{ label: "ASO — possui", val: p.aso, ok: p.aso === "Sim" },
-{ label: "Treinamento NR-33 — possui", val: p.nr33 + " · função: " + (p.nr33Funcao || "—"), ok: p.nr33 === "Sim" },
-{ label: "Treinamento NR-35 — possui", val: p.nr35, ok: p.nr35 === "Sim" }
+{ label: "ASO — possui", val: p.aso, ok: p.aso === "Sim" }
 ];
-rows.forEach(function (r) { if (!r.ok) fails.push(r.label.replace(" — possui", "") + " ausente"); });
-if (p.liberacao && p.liberacao.expira_em && p.liberacao.expira_em >= nowStr()) { fails = []; rows.forEach(function (r) { r.ok = true; }); }
+rows.forEach(function (r) { if (!r.ok) fails.push("ASO ausente ou vencido"); });
+if (p.liberacao && p.liberacao.expira_em && p.liberacao.expira_em >= nowStr()) {
+fails = []; rows.forEach(function (r) { r.ok = true; });
+}
 return { rows: rows, fails: fails, ok: fails.length === 0 };
 }
 
@@ -2305,7 +2329,9 @@ h += '<div class="field"><label for="pe-email">E-mail corporativo</label><input 
 h += campo("pe-nome", "Nome", editando ? editando.nome : "", "Nome completo");
 h += '<div class="field"><label for="pe-area">Área/Setor</label><select class="inp" id="pe-area">' + DOMAIN.areas.map(function (a) { return '<option' + (editando && editando.area === a ? " selected" : "") + '>' + a + '</option>'; }).join("") + '</select></div>';
 h += '<div class="field"><label for="pe-turno">Turno</label><select class="inp" id="pe-turno">' + DOMAIN.turnos.map(function (a) { return '<option' + (editando && editando.turno === a ? " selected" : "") + '>' + a + '</option>'; }).join("") + '</select></div>';
-h += switchRow("ASO", "pe-aso", getSw("pe-aso")) + '<div class="field"><label for="pe-func">Função NR-33</label><select class="inp" id="pe-func">' + DOMAIN.funcoes.map(function (a) { return '<option' + (PE_FORM.nr33Funcao === a ? " selected" : "") + '>' + a + '</option>'; }).join("") + '</select></div>' + switchRow("Treinamento NR-33", "pe-nr33", getSw("pe-nr33")) + switchRow("Treinamento NR-35", "pe-nr35", getSw("pe-nr35"));
+h += switchRow("ASO", "pe-aso", getSw("pe-aso"));
+h += '<div class="legal" style="margin:10px 0">Treinamentos e função de NR-33/NR-35 são controlados pelos aplicativos de treinamento. Aqui fica só o registro de referência.</div>';
+h += '<div class="field"><label for="pe-func">Função NR-33 (referência)</label><select class="inp" id="pe-func">' + DOMAIN.funcoes.map(function (a) { return '<option' + (PE_FORM.nr33Funcao === a ? " selected" : "") + '>' + a + '</option>'; }).join("") + '</select></div>' + switchRow("Treinamento NR-33 (referência)", "pe-nr33", getSw("pe-nr33")) + switchRow("Treinamento NR-35 (referência)", "pe-nr35", getSw("pe-nr35"));
 if (editando) h += '<div class="row"><button class="btn-x primary" type="button" data-action="pe-save-auth">Salvar alterações</button><button class="btn-x" type="button" data-action="pe-cancelar">Cancelar edição</button></div>';
 else h += '<div class="row"><button class="btn-x primary" type="button" data-action="pe-save-auth">Salvar pessoa</button><button class="btn-x green" type="button" data-action="pe-save-next">Salvar e cadastrar próximo</button></div>';
 h += '<h3 style="margin-top:16px">Pessoas cadastradas</h3>';
@@ -2452,7 +2478,9 @@ var TABELAS_SYNC = [
 { chave: "cr_auditoria", aba: "Auditoria", id: "id" }
 ];
 function pacoteSync() {
-var out = { token: S.meta.sheetsToken || "", geradoEm: nowStr(), operador: S.meta.sessaoEmail || "", tabelas: {} };
+/* geradoEm em ISO: comparar texto de data local com o fuso do script dava errado. */
+if (!SYNC.ultimoEnvio && S.meta.enviadoEmMs) SYNC.ultimoEnvio = S.meta.enviadoEmMs;
+var out = { token: S.meta.sheetsToken || "", geradoEm: new Date().toISOString(), operador: S.meta.sessaoEmail || "", tabelas: {} };
 TABELAS_SYNC.forEach(function (t) {
 out.tabelas[t.aba] = { colunas: CSV_SPEC[t.chave], chave: t.id, linhas: rowsFor(t.chave) };
 });
@@ -2483,17 +2511,21 @@ var SYNC = {
 };
 
 function syncConfigurada() {
+  /* Se o aparelho ainda não tem endereço salvo, usa o que está fixo no código. */
+  if (!S.meta.sheetsUrl) S.meta.sheetsUrl = SYNC_URL_PADRAO;
+  if (!S.meta.sheetsToken) S.meta.sheetsToken = SYNC_TOKEN_PADRAO;
   return !!(S.meta.sheetsUrl && S.meta.sheetsToken);
 }
 function syncPendente() {
   if (!syncConfigurada()) return false;
-  var alterado = S.meta.alteradoEm || "";
-  var enviado = S.meta.ultimaSync || "";
   if ((S.filaSincronizacao || []).length) return true;
-  return !!alterado && alterado > enviado;
+  var alterado = S.meta.alteradoEmMs || 0;
+  var enviado = SYNC.ultimoEnvio || 0;
+  return alterado > enviado;
 }
 function marcarAlterado() {
   S.meta.alteradoEm = nowStr();
+  S.meta.alteradoEmMs = Date.now();
 }
 function agendarSync(imediato) {
   if (!syncConfigurada()) return;
@@ -2627,6 +2659,8 @@ function sincronizarAutomatico(forcar) {
     var res = {};
     try { res = JSON.parse(r.texto); } catch (e) {}
     if (r.ok && res.ok !== false) {
+      SYNC.ultimoEnvio = Date.now();
+      S.meta.enviadoEmMs = SYNC.ultimoEnvio;
       S.meta.ultimaSync = nowStr();
       S.meta.ultimaSyncStatus = "ok";
       S.meta.ultimaSyncResumo = res.totalLinhas !== undefined ? (res.totalLinhas + " linha(s)") : "";
@@ -2715,7 +2749,13 @@ function iniciarSyncAutomatica() {
 
   atualizaSeloSync();
   agendarSync();
-  setTimeout(function () { sincronizarLeitura(true); }, 800);
+
+  /* AO ENTRAR NO APP: manda o que estiver pendente e já busca o que há de novo.
+     É isso que faz o app "já abrir sincronizado", com o endereço fixo no código. */
+  setTimeout(function () {
+    if (syncPendente()) sincronizarAutomatico(true);
+    sincronizarLeitura(true);
+  }, 700);
 }
 function sincronizarSheets(cb) {
 var url = (S.meta.sheetsUrl || "").trim();
@@ -3767,11 +3807,8 @@ var editando = findPessoa(PE_FORM.editando);
 if (!editando && findPessoa(email)) { toast("Já existe pessoa com este e-mail.", "error"); return; }
 
 /* ASO, NR-33 e NR-35 são obrigatórios: sem resposta o cadastro não avança. */
-var aviso = [];
-if (!getSw("pe-aso")) aviso.push("ASO");
-if (!getSw("pe-nr33")) aviso.push("NR-33");
-if (!getSw("pe-nr35")) aviso.push("NR-35");
-if (aviso.length) { toast("Responda Sim ou Não em: " + aviso.join(", "), "error"); return; }
+/* Só o ASO é obrigatório. Treinamento é referência, controlado em outro app. */
+if (!getSw("pe-aso")) { toast("Responda Sim ou Não no ASO.", "error"); return; }
 
 var nome = ((document.getElementById("pe-nome") || {}).value || "").trim();
 if (!nome) { toast("Informe o nome do colaborador.", "error"); return; }
